@@ -871,6 +871,60 @@ SgExpression *DirectiveNames::buildMember(SgClassDefinition *definition,
                         false);
 }
 
+bool DirectiveNames::isGivenByDeclaration(
+    SgFunctionDeclaration *declared, SgScopeStatement *block,
+    const std::function<bool(SgFunctionDeclaration *)> &isGivenBy) const {
+  const SgDeclarationStatement *first = canonicalFunction(declared);
+  const auto isGivenIn = [this, first, &isGivenBy](SgScopeStatement *scope) {
+    const std::vector<SgStatement *> statements = statementsOf(scope);
+    return std::any_of(statements.begin(), statements.end(),
+                       [this, first, &isGivenBy](SgStatement *statement) {
+                         auto *function = isSgFunctionDeclaration(statement);
+                         return function != nullptr &&
+                                canonicalFunction(function) == first &&
+                                precedesDirective(function) &&
+                                isGivenBy(function);
+                       });
+  };
+  if (block != nullptr)
+    return isGivenIn(block);
+  if (isSgBasicBlock(declared->get_parent()) == nullptr && isGivenBy(declared))
+    return true;
+  // The namespaces around it can have definitions with a qualified name.
+  for (SgScopeStatement *scope = declared->get_scope();;
+       scope = scope->get_scope()) {
+    scope = canonicalScope(scope);
+    if (isGivenIn(scope))
+      return true;
+    if (isSgGlobal(scope) != nullptr)
+      return false;
+  }
+}
+
+bool DirectiveNames::hasDefaultArgument(SgFunctionDeclaration *declared,
+                                        size_t parameter,
+                                        SgScopeStatement *block) const {
+  return isGivenByDeclaration(
+      declared, block, [parameter](SgFunctionDeclaration *function) {
+        const SgInitializedName *name = function->get_args()[parameter];
+        return name->get_initializer() != nullptr ||
+               name->get_default_argument_available();
+      });
+}
+
+bool DirectiveNames::hasDefaultTemplateArgument(SgFunctionDeclaration *declared,
+                                                size_t parameter) const {
+  return isGivenByDeclaration(
+      declared, nullptr, [parameter](SgFunctionDeclaration *function) {
+        const SgTemplateParameter *declared_parameter =
+            SageBuilder::getTemplateParameterList(function)->at(parameter);
+        return declared_parameter->get_defaultTypeParameter() != nullptr ||
+               declared_parameter->get_defaultExpressionParameter() !=
+                   nullptr ||
+               declared_parameter->get_defaultTemplateArgument() != nullptr;
+      });
+}
+
 std::vector<DirectiveNames::OperatorFunction>
 DirectiveNames::operatorFunctions(const std::string &name,
                                   const std::vector<SgType *> &operands) const {

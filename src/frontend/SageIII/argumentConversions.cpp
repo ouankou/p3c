@@ -1,6 +1,6 @@
 #include "argumentConversions.h"
 
-#include "directiveNames.h"
+#include "functionTemplates.h"
 
 #include "AstNodes/Expression/ExpressionTypeClassification.h"
 #include "abiStuff.h"
@@ -225,14 +225,18 @@ bool isFromTemplate(SgMemberFunctionDeclaration *function) {
          !declaration->get_templateParameters().empty();
 }
 
+enum class Members { functions, templates };
+
 // The member functions that aren't made from templates, also those that the
-// compiler adds
+// compiler adds, or the templates
 std::vector<SgMemberFunctionDeclaration *>
-memberFunctions(SgClassDefinition *definition) {
+memberFunctions(SgClassDefinition *definition, Members members) {
   std::vector<SgMemberFunctionDeclaration *> functions;
   for (SgStatement *statement : statementsOf(definition)) {
     auto *function = isSgMemberFunctionDeclaration(statement);
-    if (function == nullptr || isFromTemplate(function))
+    if (function == nullptr ||
+        (members == Members::templates ? !isFunctionTemplate(function)
+                                       : isFromTemplate(function)))
       continue;
     function = isSgMemberFunctionDeclaration(
         function->get_firstNondefiningDeclaration());
@@ -246,9 +250,10 @@ memberFunctions(SgClassDefinition *definition) {
 // The conversion functions of the class and its base classes. One of a base
 // class is hidden by one with the same type.
 std::vector<SgMemberFunctionDeclaration *>
-conversionFunctions(SgClassDefinition *definition) {
+conversionFunctions(SgClassDefinition *definition, Members members) {
   std::vector<SgMemberFunctionDeclaration *> functions;
-  for (SgMemberFunctionDeclaration *function : memberFunctions(definition))
+  for (SgMemberFunctionDeclaration *function :
+       memberFunctions(definition, members))
     if (function->get_specialFunctionModifier().isConversion())
       functions.push_back(function);
   const size_t own = functions.size();
@@ -260,7 +265,7 @@ conversionFunctions(SgClassDefinition *definition) {
     if (base_definition == nullptr)
       continue;
     for (SgMemberFunctionDeclaration *function :
-         conversionFunctions(base_definition)) {
+         conversionFunctions(base_definition, members)) {
       const auto has_same_type = [function](SgFunctionDeclaration *other) {
         return SageInterface::isEquivalentType(
             function->get_type()->get_return_type(),
@@ -281,9 +286,10 @@ conversionFunctions(SgClassDefinition *definition) {
 // declaration. The implicit ones are left out: they copy objects, or stand for
 // an inherited constructor without having its default arguments.
 std::vector<SgMemberFunctionDeclaration *>
-constructorsOf(SgClassDefinition *definition) {
+constructorsOf(SgClassDefinition *definition, Members members) {
   std::vector<SgMemberFunctionDeclaration *> constructors;
-  for (SgMemberFunctionDeclaration *function : memberFunctions(definition))
+  for (SgMemberFunctionDeclaration *function :
+       memberFunctions(definition, members))
     if (function->get_specialFunctionModifier().isConstructor() &&
         function->get_frontend_declaration_origin() !=
             SgFunctionDeclaration::e_frontend_declaration_implicit)
@@ -296,7 +302,8 @@ constructorsOf(SgClassDefinition *definition) {
     auto *base = isSgClassDefinition(used->get_initializedName()->get_scope());
     if (base == nullptr)
       continue;
-    for (SgMemberFunctionDeclaration *function : constructorsOf(base)) {
+    for (SgMemberFunctionDeclaration *function :
+         constructorsOf(base, members)) {
       const SgTypePtrList &parameters = function->get_type()->get_arguments();
       // The ones that copy and move the base class are not inherited.
       const bool copies =
@@ -320,15 +327,16 @@ struct ObjectConversion {
   ArgumentConversions conversions;
 };
 
-// The functions that convert the object without a cast. They count as members
-// of its class.
-std::vector<ObjectConversion> objectConversions(const CallArgument &object) {
+// The functions, or templates of them, that convert the object without a cast.
+// They count as members of its class.
+std::vector<ObjectConversion> objectConversions(const CallArgument &object,
+                                                Members members) {
   std::vector<ObjectConversion> result;
   SgClassDefinition *definition = classDefinition(valueType(object.type));
   if (definition == nullptr)
     return result;
   for (SgMemberFunctionDeclaration *function :
-       conversionFunctions(definition)) {
+       conversionFunctions(definition, members)) {
     const ArgumentConversion conversion =
         ArgumentConversion::toObject(function->get_type(), definition, object);
     if (!function->get_functionModifier().isExplicit() &&
@@ -353,7 +361,7 @@ ConditionalConversion conversionToOther(SgExpression *operand,
   if (other->isLValue()) {
     const ArgumentConversion conversion = ArgumentConversion::toParameter(
         SageBuilder::buildReferenceType(type), argument, target);
-    if (conversion.bindsDirectly())
+    if (conversion.isCertain() && conversion.bindsDirectly())
       return {type, conversion.conversionFunction()};
   }
   SgType *from = valueType(operand->get_type());
@@ -369,7 +377,7 @@ ConditionalConversion conversionToOther(SgExpression *operand,
     to = pointer;
   const ArgumentConversion conversion =
       ArgumentConversion::toParameter(to, argument, target);
-  if (!conversion.isPossible())
+  if (!conversion.isPossible() || !conversion.isCertain())
     return {};
   return {isSgClassType(to) != nullptr ? type : to,
           conversion.conversionFunction()};
@@ -441,7 +449,8 @@ bool haveSameParameters(SgFunctionDeclaration *first,
                         SgFunctionDeclaration *second) {
   const SgTypePtrList &types = first->get_type()->get_arguments();
   const SgTypePtrList &others = second->get_type()->get_arguments();
-  return std::equal(types.begin(), types.end(), others.begin(), others.end(),
+  return isFunctionTemplate(first) == isFunctionTemplate(second) &&
+         std::equal(types.begin(), types.end(), others.begin(), others.end(),
                     SageInterface::isEquivalentType);
 }
 
@@ -545,6 +554,13 @@ ArgumentConversion ArgumentConversion::toEllipsis() {
   return result;
 }
 
+ArgumentConversion ArgumentConversion::toUnusedObject() {
+  ArgumentConversion result;
+  result.rank_ = Rank::exact;
+  result.binding_ = Binding::unused_object;
+  return result;
+}
+
 ArgumentConversion ArgumentConversion::toObject(SgFunctionType *function,
                                                 SgClassDefinition *definition,
                                                 const CallArgument &object) {
@@ -555,13 +571,9 @@ ArgumentConversion ArgumentConversion::toObject(SgFunctionType *function,
                                                             : Rank::conversion;
   result.binding_ = Binding::object;
   auto *member = isSgMemberFunctionType(function);
+  ROSE_ASSERT(member != nullptr);
   const TypeQualifiers source =
       TypeQualifiers::of(Rose::AST::referencedType(object.type));
-  // A static function takes any object.
-  if (member == nullptr) {
-    result.qualifiers_ = source;
-    return result;
-  }
   result.qualifiers_ = {member->isConstFunc(), member->isVolatileFunc()};
   if (member->isLvalueReferenceFunc())
     result.binding_ = Binding::lvalue_reference;
@@ -594,6 +606,7 @@ void ArgumentConversion::convertPointer(SgPointerType *to, SgType *from,
                                         bool is_null_pointer_constant) {
   if (is_null_pointer_constant || isSgTypeNullptr(from) != nullptr) {
     rank_ = Rank::conversion;
+    is_null_pointer_ = true;
     return;
   }
   SgPointerType *pointer = decayedPointerType(from);
@@ -638,6 +651,8 @@ void ArgumentConversion::convertValue(SgType *to, SgType *from,
   } else if (differOnlyInQualifiers(from, to) ||
              isSimilarPointee(from, to, true)) {
     rank_ = Rank::exact;
+  } else if (isSgTypeNullptr(to) != nullptr) {
+    rank_ = argument.is_null_pointer_constant ? Rank::conversion : Rank::none;
   } else if (isSgTypeBool(to) != nullptr &&
              decayedPointerType(from) != nullptr) {
     rank_ = Rank::conversion;
@@ -649,12 +664,15 @@ void ArgumentConversion::convertValue(SgType *to, SgType *from,
         declaration != nullptr &&
         declaration->get_underlying_type_source_spelled() &&
         differOnlyInQualifiers(to, declaration->get_field_type());
+    // C and C++ don't promote a _BitInt.
     const bool is_promotion =
         is_enumeration_to_underlying_ ||
         (from->isFloatType()
              ? isSgTypeFloat(from) != nullptr && isSgTypeDouble(to) != nullptr
-             : differOnlyInQualifiers(
-                   to, argument.promoted_bit_field != nullptr
+             : isSgTypeBitInt(from) == nullptr &&
+                   differOnlyInQualifiers(
+                       to,
+                       argument.promoted_bit_field != nullptr
                            ? argument.promoted_bit_field
                            : SageInterface::usualArithmeticConversionType(
                                  from, SageBuilder::buildIntType(), target)));
@@ -696,20 +714,34 @@ ArgumentConversion ArgumentConversion::standard(SgType *parameter,
 void ArgumentConversion::useConversionFunction(SgType *parameter,
                                                const CallArgument &argument,
                                                SgNode *target) {
-  std::vector<ObjectConversion> functions;
-  for (ObjectConversion &candidate : objectConversions(argument)) {
-    const ArgumentConversion result = standard(
-        parameter,
-        CallArgument(candidate.function->get_type()->get_return_type()),
-        target);
-    if (!result.isPossible())
-      continue;
-    candidate.conversions.push_back(result);
-    functions.push_back(candidate);
-  }
-  if (functions.empty())
+  const auto conversionsBy = [&](Members members) {
+    std::vector<ObjectConversion> functions;
+    for (ObjectConversion &candidate : objectConversions(argument, members)) {
+      SgType *result = candidate.function->get_type()->get_return_type();
+      if (members == Members::templates) {
+        if (!canConvertTo(candidate.function, parameter))
+          continue;
+        // The instance returns what the parameter needs.
+        SgType *object = Rose::AST::referencedType(parameter);
+        result = isSgReferenceType(Rose::AST::unspelledType(result)) != nullptr
+                     ? SageBuilder::buildReferenceType(object)
+                     : object;
+      }
+      candidate.conversions.push_back(
+          standard(parameter, CallArgument(result), target));
+      if (candidate.conversions.back().isPossible())
+        functions.push_back(candidate);
+    }
+    return functions;
+  };
+  const std::vector<ObjectConversion> functions =
+      conversionsBy(Members::functions);
+  const std::vector<ObjectConversion> templates =
+      conversionsBy(Members::templates);
+  if (functions.empty() && templates.empty())
     return;
   rank_ = Rank::user_defined;
+  is_certain_ = !functions.empty();
   // The conversion of the result counts only for equally good objects.
   const auto isBetter = [](const ObjectConversion &first,
                            const ObjectConversion &second) {
@@ -719,18 +751,15 @@ void ArgumentConversion::useConversionFunction(SgType *parameter,
            (!other.isBetterThan(object) &&
             first.conversions.back().isBetterThan(second.conversions.back()));
   };
-  const auto best =
-      std::find_if(functions.begin(), functions.end(),
-                   [&](const ObjectConversion &function) {
-                     return std::all_of(functions.begin(), functions.end(),
-                                        [&](const ObjectConversion &other) {
-                                          return &function == &other ||
-                                                 isBetter(function, other);
-                                        });
-                   });
-  const bool is_ambiguous = best == functions.end();
-  const ObjectConversion &used = is_ambiguous ? functions.front() : *best;
-  function_ = is_ambiguous ? nullptr : used.function;
+  const auto best = bestFunction(functions, isBetter);
+  const bool is_clear = best != functions.end() &&
+                        std::none_of(templates.begin(), templates.end(),
+                                     [&](const ObjectConversion &other) {
+                                       return isBetter(other, *best);
+                                     });
+  const ObjectConversion &used =
+      is_clear ? *best : (is_certain_ ? functions : templates).front();
+  function_ = is_clear ? used.function : nullptr;
   second_ = std::make_shared<const ArgumentConversion>(used.conversions.back());
 }
 
@@ -743,24 +772,42 @@ void ArgumentConversion::useConstructor(SgType *parameter,
       standard(parameter, CallArgument(type_), target);
   if (definition == nullptr || !second.isPossible())
     return;
-  std::vector<ObjectConversion> functions;
-  for (SgMemberFunctionDeclaration *constructor : constructorsOf(definition)) {
-    const SgInitializedNamePtrList &parameters = constructor->get_args();
-    if (constructor->get_functionModifier().isExplicit() ||
-        parameters.empty() ||
-        (parameters.size() > 1 && parameters[1]->get_initializer() == nullptr))
-      continue;
-    const ArgumentConversion conversion =
-        standard(parameters.front()->get_type(), argument, target);
-    if (conversion.isPossible())
-      functions.push_back({constructor, {conversion}});
-  }
-  if (functions.empty())
+  const DirectiveNames names(target);
+  const auto conversionsBy = [&](Members members) {
+    std::vector<ObjectConversion> functions;
+    for (SgMemberFunctionDeclaration *constructor :
+         constructorsOf(definition, members)) {
+      if (constructor->get_functionModifier().isExplicit())
+        continue;
+      const std::optional<SgTypePtrList> parameters =
+          parametersForArguments(constructor, {argument}, names, nullptr);
+      if (!parameters)
+        continue;
+      SgType *type = parameters->front();
+      const ArgumentConversion conversion =
+          isSgTypeEllipse(type) != nullptr ? toEllipsis()
+                                           : standard(type, argument, target);
+      if (conversion.isPossible())
+        functions.push_back({constructor, {conversion}});
+    }
+    return functions;
+  };
+  const std::vector<ObjectConversion> functions =
+      conversionsBy(Members::functions);
+  const std::vector<ObjectConversion> templates =
+      conversionsBy(Members::templates);
+  if (functions.empty() && templates.empty())
     return;
   const auto best = bestFunction(functions);
   // A conversion function would be equally good.
-  function_ =
-      isPossible() || best == functions.end() ? nullptr : best->function;
+  const bool is_clear =
+      !isPossible() && best != functions.end() &&
+      std::none_of(templates.begin(), templates.end(),
+                   [&best](const ObjectConversion &other) {
+                     return isOneBetter(other.conversions, best->conversions);
+                   });
+  is_certain_ = (isPossible() && is_certain_) || !functions.empty();
+  function_ = is_clear ? best->function : nullptr;
   rank_ = Rank::user_defined;
   second_ = std::make_shared<const ArgumentConversion>(second);
 }
@@ -768,6 +815,8 @@ void ArgumentConversion::useConstructor(SgType *parameter,
 ArgumentConversion ArgumentConversion::toParameter(SgType *parameter,
                                                    const CallArgument &argument,
                                                    SgNode *target) {
+  if (isSgTypeEllipse(parameter) != nullptr)
+    return toEllipsis();
   ArgumentConversion result = standard(parameter, argument, target);
   // An object of the class or of a derived one isn't converted by a function.
   SgType *type = valueType(argument.type);
@@ -777,7 +826,7 @@ ArgumentConversion ArgumentConversion::toParameter(SgType *parameter,
     return result;
   result.useConversionFunction(parameter, argument, target);
   // A reference to what the function returns needs no new object.
-  if (!result.isPossible() || !result.bindsDirectly())
+  if (!result.isPossible() || !result.isCertain() || !result.bindsDirectly())
     result.useConstructor(parameter, argument, target);
   return result;
 }
@@ -794,6 +843,9 @@ bool ArgumentConversion::bindsDirectly() const {
 }
 
 bool ArgumentConversion::isBetterThan(const ArgumentConversion &other) const {
+  if (binding_ == Binding::unused_object ||
+      other.binding_ == Binding::unused_object)
+    return false;
   if (rank_ != other.rank_)
     return rank_ > other.rank_;
   if (rank_ == Rank::none || rank_ == Rank::ellipsis)
@@ -813,9 +865,11 @@ bool ArgumentConversion::isBetterThan(const ArgumentConversion &other) const {
     return is_enumeration_to_underlying_;
   if (is_pointer_to_bool_ != other.is_pointer_to_bool_)
     return other.is_pointer_to_bool_;
-  if (isCloser(type_, other.type_))
+  // A null pointer points to no object that could be closer to one of them, or
+  // whose qualifiers matter.
+  if (!is_null_pointer_ && isCloser(type_, other.type_))
     return true;
-  if (isCloser(other.type_, type_))
+  if (!is_null_pointer_ && isCloser(other.type_, type_))
     return false;
 
   // Both kinds of references can refer to a function, for which "&" is better,
@@ -829,7 +883,8 @@ bool ArgumentConversion::isBetterThan(const ArgumentConversion &other) const {
   // array with a bound.
   auto *pointer = isSgPointerType(type_);
   auto *other_pointer = isSgPointerType(other.type_);
-  const bool are_pointers = pointer != nullptr && other_pointer != nullptr;
+  const bool are_pointers =
+      pointer != nullptr && other_pointer != nullptr && !is_null_pointer_;
   if (are_pointers || (isSgArrayType(type_) != nullptr &&
                        isSgArrayType(other.type_) != nullptr)) {
     SgType *object = are_pointers ? pointer->get_base_type() : type_;
@@ -865,7 +920,8 @@ bool areBetter(const ArgumentConversions &first,
 std::vector<SgMemberFunctionDeclaration *>
 usableConversionFunctions(const CallArgument &object) {
   std::vector<SgMemberFunctionDeclaration *> functions;
-  for (const ObjectConversion &conversion : objectConversions(object))
+  for (const ObjectConversion &conversion :
+       objectConversions(object, Members::functions))
     functions.push_back(conversion.function);
   return functions;
 }

@@ -47,9 +47,13 @@ public:
   static ArgumentConversion toObject(SgFunctionType *function,
                                      SgClassDefinition *definition,
                                      const CallArgument &object);
-  static ArgumentConversion toEllipsis();
+  // A static function doesn't use its object. This conversion is neither better
+  // nor worse than others.
+  static ArgumentConversion toUnusedObject();
 
   bool isPossible() const { return rank_ != Rank::none; }
+  // Only C++ knows whether an instance of a template can convert the argument.
+  bool isCertain() const { return is_certain_; }
   // Whether the parameter is a reference to the argument itself, or to what a
   // conversion function returns
   bool bindsDirectly() const;
@@ -73,10 +77,12 @@ private:
     none,
     // A member function without "&" or "&&" takes any object.
     object,
+    unused_object,
     lvalue_reference,
     rvalue_reference
   };
 
+  static ArgumentConversion toEllipsis();
   // Without the constructors and conversion functions of classes
   static ArgumentConversion
   standard(SgType *parameter, const CallArgument &argument, SgNode *target);
@@ -108,8 +114,11 @@ private:
   // Whether the enumeration of the argument has this type as its fixed one
   bool is_enumeration_to_underlying_ = false;
   bool is_pointer_to_bool_ = false;
+  bool is_null_pointer_ = false;
+  // Whether it needs no template for the argument
+  bool is_certain_ = true;
   // The constructor or the conversion function. Null if several are equally
-  // good.
+  // good, or if it can be an instance of a template.
   SgMemberFunctionDeclaration *function_ = nullptr;
   // The conversion of its result
   std::shared_ptr<const ArgumentConversion> second_;
@@ -124,6 +133,7 @@ bool isBeforeCxx20(SgNode *target);
 // none, or if its width doesn't matter
 SgType *promotedBitField(SgExpression *expression);
 
+// A template never has the parameters of an ordinary function.
 bool haveSameParameters(SgFunctionDeclaration *first,
                         SgFunctionDeclaration *second);
 
