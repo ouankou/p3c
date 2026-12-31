@@ -58,9 +58,13 @@ classMemberDeclarationLists(SgClassDefinition *definition) {
           auxiliary != nullptr ? &auxiliary->get_declarations() : nullptr};
 }
 
-// Only the instances of such a class have implicit members.
-bool isPartOfTemplate(SgClassDefinition *definition) {
+// Does the class lack some of its members?  A class that is part of a template
+// has no implicit ones, and an instance of a template has only those that the
+// program uses.
+bool lacksMembers(SgClassDefinition *definition) {
   return SageInterface::getEnclosingNode<SgTemplateClassDefinition>(
+             definition, /*includingSelf=*/true) != nullptr ||
+         SageInterface::getEnclosingNode<SgTemplateInstantiationDefn>(
              definition, /*includingSelf=*/true) != nullptr ||
          SageInterface::getEnclosingNode<SgTemplateFunctionDefinition>(
              definition) != nullptr;
@@ -724,7 +728,7 @@ bool isDefaultConstructible(SgType *type) {
           return true;
       }
     }
-    ROSE_ASSERT(hasAnyConstructor || isPartOfTemplate(defn));
+    ROSE_ASSERT(hasAnyConstructor || lacksMembers(defn));
     return false;
   }
 
@@ -845,7 +849,7 @@ bool isCopyConstructible(SgType *type) {
       }
     }
 
-    ROSE_ASSERT(hasAnyCopyConstructor || isPartOfTemplate(defn));
+    ROSE_ASSERT(hasAnyCopyConstructor || lacksMembers(defn));
     return hasPublicCopyConstructor;
   }
 
@@ -986,7 +990,7 @@ bool isAssignable(SgType *type) {
           hasPublicAssignOperator = true;
       }
     }
-    ROSE_ASSERT(hasAnyAssignOperator || isPartOfTemplate(defn));
+    ROSE_ASSERT(hasAnyAssignOperator || lacksMembers(defn));
     return hasPublicAssignOperator;
   }
 
