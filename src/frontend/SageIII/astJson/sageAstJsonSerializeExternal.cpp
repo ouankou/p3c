@@ -909,6 +909,9 @@ void appendRawTypeModifierFields(std::vector<std::string> &fields,
                                    modifier.get_gnu_attribute_alignment()));
   fields.push_back(rawIntegerField(prefix + "_gnu_attribute_sentinel",
                                    modifier.get_gnu_attribute_sentinel()));
+  fields.push_back(
+      rawIntegerField(prefix + "_address_space",
+                      static_cast<int>(modifier.get_address_space())));
   fields.push_back(rawIntegerField(prefix + "_address_space_value",
                                    modifier.get_address_space_value()));
   fields.push_back(

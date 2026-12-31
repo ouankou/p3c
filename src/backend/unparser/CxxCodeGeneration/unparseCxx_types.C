@@ -2255,6 +2255,39 @@ string Unparse_Type::unparseRestrictKeyword(bool prepend_space) {
   return returnString;
 }
 
+namespace {
+
+// OpenCL has keywords for its address spaces, and C and C++ have attributes.
+std::string addressSpaceQualifier(const SgTypeModifier &modifier) {
+  const auto named = [](const std::string &name) {
+    return SageInterface::is_OpenCL_language()
+               ? "__" + name + " "
+               : "__attribute__((opencl_" + name + ")) ";
+  };
+  switch (modifier.get_address_space()) {
+  case SgTypeModifier::e_no_address_space:
+    return "";
+  case SgTypeModifier::e_target_address_space:
+    return "__attribute__((address_space(" +
+           std::to_string(modifier.get_address_space_value()) + "))) ";
+  case SgTypeModifier::e_opencl_global:
+    return named("global");
+  case SgTypeModifier::e_opencl_local:
+    return named("local");
+  case SgTypeModifier::e_opencl_constant:
+    return named("constant");
+  case SgTypeModifier::e_opencl_private:
+    return named("private");
+  case SgTypeModifier::e_opencl_generic:
+    return named("generic");
+  case SgTypeModifier::e_last_address_space:
+    break;
+  }
+  ROSE_ABORT();
+}
+
+} // namespace
+
 void Unparse_Type::unparseModifierType(SgType *type, SgUnparse_Info &info) {
   SgModifierType *mod_type = isSgModifierType(type);
   ASSERT_not_null(mod_type);
@@ -2283,23 +2316,11 @@ void Unparse_Type::unparseModifierType(SgType *type, SgUnparse_Info &info) {
 
   if (info.isTypeFirstPart()) {
     // Print the base type if this has to come first
-    if (mod_type->get_typeModifier().isOpenclGlobal())
-      curprint("__global ");
-    if (mod_type->get_typeModifier().isOpenclLocal())
-      curprint("__local ");
-    if (mod_type->get_typeModifier().isOpenclConstant())
-      curprint("__constant ");
-
     if (btype_first &&
         shouldUnparseDeclaratorBase(mod_type->get_base_type(), info))
       unparseType(mod_type->get_base_type(), info);
 
-    if (mod_type->get_typeModifier().haveAddressSpace()) {
-      std::ostringstream outstr;
-      outstr << "__attribute__((address_space("
-             << mod_type->get_typeModifier().get_address_space_value() << ")))";
-      curprint(outstr.str().c_str());
-    }
+    curprint(addressSpaceQualifier(mod_type->get_typeModifier()));
     if (SgExpression *size = mod_type->get_vector_size_expression()) {
       curprint(mod_type->get_typeModifier().isExtendedVectorType()
                    ? "__attribute__((ext_vector_type("

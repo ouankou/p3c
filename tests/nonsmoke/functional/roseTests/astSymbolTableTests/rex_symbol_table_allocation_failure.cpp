@@ -298,8 +298,7 @@ void requireSemanticTypeFactoryAllocationSafety() {
   for (int address = 0; address != 6; ++address) {
     SgTypeModifier modifier;
     modifier.setAtomic();
-    modifier.setAddressSpace();
-    modifier.set_address_space_value(address);
+    modifier.setAddressSpace(SgTypeModifier::e_target_address_space, address);
     auto candidate = std::make_unique<SgModifierType>(operand.get());
     candidate->get_typeModifier() = modifier;
     const auto buckets = SgModifierNodes::numberOfNodes();

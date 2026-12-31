@@ -303,8 +303,8 @@ int main() {
   }
   {
     SgTypeModifier object_qualifiers;
-    object_qualifiers.setAddressSpace();
-    object_qualifiers.set_address_space_value(4);
+    object_qualifiers.setAddressSpace(SgTypeModifier::e_target_address_space,
+                                      4);
     auto *integer = SageBuilder::buildIntType();
     auto *pointer = SageBuilder::buildPointerType(integer);
     auto *object = SageBuilder::buildModifierType(pointer, object_qualifiers);
@@ -321,8 +321,8 @@ int main() {
         !SageInterface::cxxSourceTypeMatchesSemanticType(pointer, object));
 
     SgTypeModifier global_qualifiers, local_qualifiers;
-    global_qualifiers.setOpenclGlobal();
-    local_qualifiers.setOpenclLocal();
+    global_qualifiers.setAddressSpace(SgTypeModifier::e_opencl_global);
+    local_qualifiers.setAddressSpace(SgTypeModifier::e_opencl_local);
     auto *global_type =
         SageBuilder::buildModifierType(integer, global_qualifiers);
     auto *global_pointer = SageBuilder::buildPointerType(global_type);

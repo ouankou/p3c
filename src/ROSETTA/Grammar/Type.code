@@ -1783,15 +1783,31 @@ SgName SgModifierType::get_mangled(void) const {
     else
       mangled_name << std::to_string(type_mod.get_vector_size()) << "_";
   }
-  if (type_mod.haveAddressSpace())
+  switch (type_mod.get_address_space()) {
+  case SgTypeModifier::e_no_address_space:
+    break;
+  case SgTypeModifier::e_target_address_space:
     mangled_name << "ADDRESS_SPACE_" << type_mod.get_address_space_value()
                  << "_";
-  if (type_mod.isOpenclGlobal())
+    break;
+  case SgTypeModifier::e_opencl_global:
     mangled_name << "OPENCL_GLOBAL_";
-  if (type_mod.isOpenclLocal())
+    break;
+  case SgTypeModifier::e_opencl_local:
     mangled_name << "OPENCL_LOCAL_";
-  if (type_mod.isOpenclConstant())
+    break;
+  case SgTypeModifier::e_opencl_constant:
     mangled_name << "OPENCL_CONSTANT_";
+    break;
+  case SgTypeModifier::e_opencl_private:
+    mangled_name << "OPENCL_PRIVATE_";
+    break;
+  case SgTypeModifier::e_opencl_generic:
+    mangled_name << "OPENCL_GENERIC_";
+    break;
+  case SgTypeModifier::e_last_address_space:
+    ROSE_ABORT();
+  }
 
   mangled_name << get_base_type()->get_mangled().str();
 

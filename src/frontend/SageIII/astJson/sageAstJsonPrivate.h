@@ -2299,7 +2299,8 @@ struct TypeModifierFields {
   SgElaboratedTypeModifier::elaborated_type_modifier_enum elaborated;
   int alignment;
   long sentinel;
-  unsigned address_space;
+  SgTypeModifier::address_space_enum address_space;
+  unsigned address_space_value;
   unsigned vector_size;
   void initialize(SgTypeModifier &modifier) const;
 };

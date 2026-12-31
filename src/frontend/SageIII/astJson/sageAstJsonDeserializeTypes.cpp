@@ -4586,7 +4586,13 @@ TypeModifierFields typeModifierFieldsFromJson(const JsonValue &json,
   const int64_t alignment =
       json.requiredInt(prefix + "_gnu_attribute_alignment");
   const int64_t sentinel = json.requiredInt(prefix + "_gnu_attribute_sentinel");
-  const int64_t address_space =
+  const auto address_space = requiredEnum<SgTypeModifier::address_space_enum>(
+      json, prefix + "_address_space", context,
+      {SgTypeModifier::e_no_address_space,
+       SgTypeModifier::e_target_address_space, SgTypeModifier::e_opencl_global,
+       SgTypeModifier::e_opencl_local, SgTypeModifier::e_opencl_constant,
+       SgTypeModifier::e_opencl_private, SgTypeModifier::e_opencl_generic});
+  const int64_t address_space_value =
       json.requiredInt(prefix + "_address_space_value");
   const int64_t vector_size = json.requiredInt(prefix + "_vector_size");
   const bool is_vector = bits[SgTypeModifier::e_vector_type__] ||
@@ -4594,9 +4600,11 @@ TypeModifierFields typeModifierFieldsFromJson(const JsonValue &json,
   if (alignment < std::numeric_limits<int>::min() ||
       alignment > std::numeric_limits<int>::max() ||
       sentinel < std::numeric_limits<long>::min() ||
-      sentinel > std::numeric_limits<long>::max() || address_space < 0 ||
-      static_cast<uint64_t>(address_space) >
+      sentinel > std::numeric_limits<long>::max() || address_space_value < 0 ||
+      static_cast<uint64_t>(address_space_value) >
           std::numeric_limits<unsigned>::max() ||
+      (address_space_value != 0 &&
+       address_space != SgTypeModifier::e_target_address_space) ||
       vector_size < 0 || (has_dependent_vector_size && !is_vector) ||
       (is_vector && (vector_size == 0) != has_dependent_vector_size) ||
       static_cast<uint64_t>(vector_size) >
@@ -4609,7 +4617,8 @@ TypeModifierFields typeModifierFieldsFromJson(const JsonValue &json,
           elaborated,
           static_cast<int>(alignment),
           static_cast<long>(sentinel),
-          static_cast<unsigned>(address_space),
+          address_space,
+          static_cast<unsigned>(address_space_value),
           static_cast<unsigned>(vector_size)};
 }
 
@@ -4619,7 +4628,7 @@ void TypeModifierFields::initialize(SgTypeModifier &modifier) const {
   modifier.get_elaboratedTypeModifier().set_modifier(elaborated);
   modifier.set_gnu_attribute_alignment(alignment);
   modifier.set_gnu_attribute_sentinel(sentinel);
-  modifier.set_address_space_value(address_space);
+  modifier.setAddressSpace(address_space, address_space_value);
   modifier.set_vector_size(vector_size);
 }
 

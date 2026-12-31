@@ -48,6 +48,7 @@ endif()
 set(C_TESTCODES
   rex_frontend_declarator_tag_owner.c
   rex_frontend_aarch64_wide_literal_semantic_type.c
+  rex_frontend_address_spaces.c
   rex_frontend_attributes.c
   rex_frontend_block_scope_variables.c
   rex_frontend_body_head_preprocessing.c
@@ -1834,7 +1835,8 @@ rex_add_program_text_test(rex_frontend_macro_statement_ends.c gnu17
   ${CMAKE_C_COMPILER} C_tests -rose:unparse_tokens)
 
 # Each program is also split into a system header and main().
-foreach(_source rex_frontend_bit_int rex_frontend_block_scope_variables
+foreach(_source rex_frontend_address_spaces
+    rex_frontend_bit_int rex_frontend_block_scope_variables
     rex_frontend_callees
     rex_frontend_label_declarations
     rex_frontend_gnu_auto_type rex_frontend_header_tags
@@ -2066,6 +2068,23 @@ add_test(
      ${C_TEST_TRANSLATOR} -rose:verbose 0 -rose:skipfinalCompileStep -cl-std=CL2.0 rose_rex_unparser_opencl_attributes.cl"
 )
 set_tests_properties(C_tests_rex_unparser_opencl_attributes PROPERTIES
+  LABELS "rex;UNPARSER;C_tests")
+
+# The output has to be OpenCL, which gives the same output again.
+add_test(
+  NAME C_tests_rex_unparser_opencl_address_spaces
+  WORKING_DIRECTORY ${_c_tests_special_dir}
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e; name=rex_unparser_opencl_address_spaces; \
+     rm -rf \$name; mkdir \$name; cd \$name; \
+     translate() { ${C_TEST_TRANSLATOR} -rose:verbose 0 -rose:skipfinalCompileStep -cl-std=CL2.0 \$1; }; \
+     translate ${CMAKE_CURRENT_SOURCE_DIR}/\$name.cl; \
+     test \"\$(grep -Eo '__(constant|generic|global|local|private) ' rose_\$name.cl | sort | uniq -c | tr -s ' \\n' ' ')\" = \
+       ' 1 __constant 2 __generic 2 __global 4 __local 3 __private '; \
+     translate rose_\$name.cl; \
+     diff rose_\$name.cl rose_rose_\$name.cl"
+)
+set_tests_properties(C_tests_rex_unparser_opencl_address_spaces PROPERTIES
   LABELS "rex;UNPARSER;C_tests")
 
 add_test(

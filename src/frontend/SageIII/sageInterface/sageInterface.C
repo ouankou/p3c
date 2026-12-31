@@ -29530,13 +29530,7 @@ const SgType *peelCxxTypeCv(const SgType *type,
       if (isSgArrayType(qualified->get_base_type()->stripType(
               SgType::STRIP_TYPEDEF_TYPE | SgType::STRIP_MODIFIER_TYPE |
               SgType::STRIP_DECLTYPE_TYPE)) == nullptr) {
-        if (remaining.haveAddressSpace()) {
-          remaining.unsetAddressSpace();
-          remaining.set_address_space_value(0);
-        }
-        remaining.unsetOpenclGlobal();
-        remaining.unsetOpenclLocal();
-        remaining.unsetOpenclConstant();
+        remaining.setAddressSpace(SgTypeModifier::e_no_address_space);
       }
     }
     if (!(remaining == SgTypeModifier()))

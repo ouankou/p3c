@@ -251,6 +251,44 @@ SgType *requireExactDecltypeSemanticBase(
              : expression_type;
 }
 
+SgTypeModifier typeModifierOf(const clang::Qualifiers &qualifiers,
+                              const clang::Type *type) {
+  SgTypeModifier modifier;
+  if (qualifiers.hasConst())
+    modifier.get_constVolatileModifier().setConst();
+  if (qualifiers.hasVolatile())
+    modifier.get_constVolatileModifier().setVolatile();
+  if (qualifiers.hasRestrict())
+    modifier.setRestrict();
+
+  const clang::LangAS space = qualifiers.getAddressSpace();
+  switch (space) {
+  case clang::LangAS::Default:
+    break;
+  case clang::LangAS::opencl_global:
+    modifier.setAddressSpace(SgTypeModifier::e_opencl_global);
+    break;
+  case clang::LangAS::opencl_local:
+    modifier.setAddressSpace(SgTypeModifier::e_opencl_local);
+    break;
+  case clang::LangAS::opencl_constant:
+    modifier.setAddressSpace(SgTypeModifier::e_opencl_constant);
+    break;
+  case clang::LangAS::opencl_private:
+    modifier.setAddressSpace(SgTypeModifier::e_opencl_private);
+    break;
+  case clang::LangAS::opencl_generic:
+    modifier.setAddressSpace(SgTypeModifier::e_opencl_generic);
+    break;
+  default:
+    if (!clang::isTargetAddressSpace(space))
+      failExactTypeTranslation("address-space", type);
+    modifier.setAddressSpace(SgTypeModifier::e_target_address_space,
+                             clang::toTargetAddressSpace(space));
+  }
+  return modifier;
+}
+
 unsigned int roseMemberFunctionSpecifierFromClangProto(
     const clang::FunctionProtoType *type) {
   ASSERT_not_null(type);
@@ -2373,40 +2411,8 @@ SgType *ClangToSageTranslator::buildTypeFromQualifiedType(
   }
 
   if (qual_type.hasLocalQualifiers()) {
-    clang::Qualifiers qualifier = qual_type.getLocalQualifiers();
-
-    auto modifier_matches_qualifiers =
-        [&](const SgTypeModifier &modifier) -> bool {
-      if (modifier.get_constVolatileModifier().isConst() !=
-              qualifier.hasConst() ||
-          modifier.get_constVolatileModifier().isVolatile() !=
-              qualifier.hasVolatile() ||
-          modifier.isRestrict() != qualifier.hasRestrict()) {
-        return false;
-      }
-
-      if (!qualifier.hasAddressSpace()) {
-        return !modifier.haveAddressSpace() && !modifier.isOpenclGlobal() &&
-               !modifier.isOpenclLocal() && !modifier.isOpenclConstant();
-      }
-
-      switch (qualifier.getAddressSpace()) {
-      case clang::LangAS::opencl_global:
-        return !modifier.haveAddressSpace() && modifier.isOpenclGlobal() &&
-               !modifier.isOpenclLocal() && !modifier.isOpenclConstant();
-      case clang::LangAS::opencl_local:
-        return !modifier.haveAddressSpace() && !modifier.isOpenclGlobal() &&
-               modifier.isOpenclLocal() && !modifier.isOpenclConstant();
-      case clang::LangAS::opencl_constant:
-        return !modifier.haveAddressSpace() && !modifier.isOpenclGlobal() &&
-               !modifier.isOpenclLocal() && modifier.isOpenclConstant();
-      default:
-        return modifier.haveAddressSpace() && !modifier.isOpenclGlobal() &&
-               !modifier.isOpenclLocal() && !modifier.isOpenclConstant() &&
-               modifier.get_address_space_value() ==
-                   static_cast<unsigned int>(qualifier.getAddressSpace());
-      }
-    };
+    const SgTypeModifier modifier =
+        typeModifierOf(qual_type.getLocalQualifiers(), written_type);
 
     // Translating the unqualified dependency can recursively request this
     // same qualified type (for example, while materializing members of a class
@@ -2420,7 +2426,7 @@ SgType *ClangToSageTranslator::buildTypeFromQualifiedType(
         SgModifierType *cached_modifier = isSgModifierType(reentrant->second);
         if (cached_modifier == nullptr ||
             cached_modifier->get_base_type() != type ||
-            !modifier_matches_qualifiers(cached_modifier->get_typeModifier())) {
+            !(cached_modifier->get_typeModifier() == modifier)) {
           fprintf(stderr,
                   "REX_FRONTEND_INVARIANT[qualified-type-cache]: Clang "
                   "QualType key=%" PRIuPTR
@@ -2433,35 +2439,8 @@ SgType *ClangToSageTranslator::buildTypeFromQualifiedType(
       }
     }
 
-    SgTypeModifier sg_modifer;
-
-    if (qualifier.hasConst())
-      sg_modifer.get_constVolatileModifier().setConst();
-    if (qualifier.hasVolatile())
-      sg_modifer.get_constVolatileModifier().setVolatile();
-    if (qualifier.hasRestrict())
-      sg_modifer.setRestrict();
-
-    if (qualifier.hasAddressSpace()) {
-      clang::LangAS addrspace = qualifier.getAddressSpace();
-      switch (addrspace) {
-      case clang::LangAS::opencl_global:
-        sg_modifer.setOpenclGlobal();
-        break;
-      case clang::LangAS::opencl_local:
-        sg_modifer.setOpenclLocal();
-        break;
-      case clang::LangAS::opencl_constant:
-        sg_modifer.setOpenclConstant();
-        break;
-      default:
-        sg_modifer.setAddressSpace();
-        sg_modifer.set_address_space_value(
-            static_cast<unsigned int>(addrspace));
-      }
-    }
     SgModifierType *modified_type =
-        SageBuilder::buildModifierType(type, sg_modifer);
+        SageBuilder::buildModifierType(type, modifier);
     if (cache_translation) {
       auto published =
           p_qualified_type_translation_map.emplace(cache_key, modified_type);
@@ -2682,37 +2661,8 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
       return base_type;
     }
 
-    SgTypeModifier modifier;
-    clang::Qualifiers qualifier = qual_type.getLocalQualifiers();
-
-    if (qualifier.hasConst()) {
-      modifier.get_constVolatileModifier().setConst();
-    }
-    if (qualifier.hasVolatile()) {
-      modifier.get_constVolatileModifier().setVolatile();
-    }
-    if (qualifier.hasRestrict()) {
-      modifier.setRestrict();
-    }
-
-    if (qualifier.hasAddressSpace()) {
-      clang::LangAS addrspace = qualifier.getAddressSpace();
-      switch (addrspace) {
-      case clang::LangAS::opencl_global:
-        modifier.setOpenclGlobal();
-        break;
-      case clang::LangAS::opencl_local:
-        modifier.setOpenclLocal();
-        break;
-      case clang::LangAS::opencl_constant:
-        modifier.setOpenclConstant();
-        break;
-      default:
-        modifier.setAddressSpace();
-        modifier.set_address_space_value(static_cast<unsigned int>(addrspace));
-      }
-    }
-
+    const SgTypeModifier modifier = typeModifierOf(
+        qual_type.getLocalQualifiers(), qual_type.getTypePtrOrNull());
     if (base_type->has_source_prototype()) {
       auto *written = new SgModifierType(base_type);
       written->get_typeModifier() = modifier;
@@ -6292,7 +6242,8 @@ bool ClangToSageTranslator::VisitAttributedType(
 
   if (has_modifier) {
     *node = SageBuilder::buildModifierType(type, exact_modifier);
-  } else if (attributed_type->isQualifier()) {
+  } else if (attributed_type->isQualifier() &&
+             attributed_type->getAttrKind() != clang::attr::AddressSpace) {
     *node = type;
   } else {
     *node = buildTypeFromQualifiedType(attributed_type->getEquivalentType());

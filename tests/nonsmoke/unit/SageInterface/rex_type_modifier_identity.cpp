@@ -1386,9 +1386,7 @@ TEST(TypeEquivalence, Modifiers) {
 
   for (auto set :
        {&SgTypeModifier::setRestrict, &SgTypeModifier::setAtomic,
-        &SgTypeModifier::setVectorType, &SgTypeModifier::setExtendedVectorType,
-        &SgTypeModifier::setAddressSpace, &SgTypeModifier::setOpenclGlobal,
-        &SgTypeModifier::setOpenclLocal, &SgTypeModifier::setOpenclConstant})
+        &SgTypeModifier::setVectorType, &SgTypeModifier::setExtendedVectorType})
     requireSemanticModifier(set);
 
   auto four = std::make_unique<SgModifierType>(base);
@@ -1414,27 +1412,27 @@ TEST(TypeEquivalence, Modifiers) {
   copied.unsetVectorType();
   ROSE_ASSERT(!copied.isVectorType() && !copied.isExtendedVectorType());
 
-  auto first = std::make_unique<SgModifierType>(base);
-  auto second = std::make_unique<SgModifierType>(base);
-  first->get_typeModifier().setAddressSpace();
-  second->get_typeModifier().setAddressSpace();
-  first->get_typeModifier().set_address_space_value(1);
-  second->get_typeModifier().set_address_space_value(2);
-  requireDistinct(first.get(), second.get());
-  requireDistinct(first.get(), base);
-  ROSE_ASSERT(first->get_mangled() != second->get_mangled());
-  ROSE_ASSERT(first->get_mangled() != base->get_mangled());
-
-  auto global = std::make_unique<SgModifierType>(base);
-  auto local = std::make_unique<SgModifierType>(base);
-  auto constant = std::make_unique<SgModifierType>(base);
-  global->get_typeModifier().setOpenclGlobal();
-  local->get_typeModifier().setOpenclLocal();
-  constant->get_typeModifier().setOpenclConstant();
-  ROSE_ASSERT(global->get_mangled() != local->get_mangled());
-  ROSE_ASSERT(global->get_mangled() != constant->get_mangled());
-  ROSE_ASSERT(local->get_mangled() != constant->get_mangled());
-  ROSE_ASSERT(global->get_mangled() != base->get_mangled());
+  std::vector<std::unique_ptr<SgModifierType>> spaces;
+  const auto add = [&](SgTypeModifier::address_space_enum space,
+                       unsigned value = 0) {
+    auto type = std::make_unique<SgModifierType>(base);
+    type->get_typeModifier().setAddressSpace(space, value);
+    ROSE_ASSERT(type->get_typeModifier().haveAddressSpace());
+    requireDistinct(type.get(), base);
+    ROSE_ASSERT(type->get_mangled() != base->get_mangled());
+    for (const auto &other : spaces) {
+      requireDistinct(type.get(), other.get());
+      ROSE_ASSERT(type->get_mangled() != other->get_mangled());
+    }
+    spaces.push_back(std::move(type));
+  };
+  for (unsigned value : {0, 1, 2})
+    add(SgTypeModifier::e_target_address_space, value);
+  for (auto space :
+       {SgTypeModifier::e_opencl_global, SgTypeModifier::e_opencl_local,
+        SgTypeModifier::e_opencl_constant, SgTypeModifier::e_opencl_private,
+        SgTypeModifier::e_opencl_generic})
+    add(space);
 }
 
 TEST(TypeEquivalence, ModifierCachePreservesEditState) {
@@ -1456,8 +1454,7 @@ TEST(TypeEquivalence, ModifierCachePreservesEditState) {
 
 TEST(TypeEquivalence, ModifierResetRestoresDefault) {
   SgTypeModifier modifier;
-  modifier.setAddressSpace();
-  modifier.set_address_space_value(7);
+  modifier.setAddressSpace(SgTypeModifier::e_target_address_space, 7);
   modifier.setVectorType();
   modifier.set_vector_size(4);
   modifier.setGnuAttributePacked();
@@ -1503,7 +1500,8 @@ TEST(TypeEquivalence, OtherModifierState) {
   const SgDeclarationModifier default_declaration;
   declaration.setOverride();
   ROSE_ASSERT(!(declaration == default_declaration));
-  declaration.get_typeModifier().setAddressSpace();
+  declaration.get_typeModifier().setAddressSpace(
+      SgTypeModifier::e_target_address_space);
   declaration.reset();
   ROSE_ASSERT(declaration == default_declaration);
 

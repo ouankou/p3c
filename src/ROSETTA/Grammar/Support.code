@@ -1565,13 +1565,6 @@ enum type_modifier_enum {
   e_gnu_attribute__sentinel__ =
       28, /*!< GNU specific attribute for function type (GNU extension) */
 
-  e_address_space__ = 29, /*!< address space modifier, get_address_space_value()
-                             give the associated param */
-
-  e_ocl_global__ = 30,   /*!< OpenCL specific address space modifier */
-  e_ocl_local__ = 31,    /*!< OpenCL specific address space modifier */
-  e_ocl_constant__ = 32, /*!< OpenCL specific address space modifier */
-
   e_vector_type__ =
       33, /*!< GCC vector type attribute and other vector extentions */
 
@@ -1580,6 +1573,19 @@ enum type_modifier_enum {
 
   e_last_modifier /*!< last value (upper bound on range of values, used in error
                      checking) */
+};
+
+//! The memory that objects of a type are in.  The value of a target's address
+//! space is the number in __attribute__((address_space(value))).
+enum address_space_enum {
+  e_no_address_space,
+  e_target_address_space,
+  e_opencl_global,
+  e_opencl_local,
+  e_opencl_constant,
+  e_opencl_private,
+  e_opencl_generic,
+  e_last_address_space
 };
 
 $CLASSNAME(const $CLASSNAME &X);
@@ -1655,20 +1661,7 @@ void setGnuAttributeSentinel();
 void unsetGnuAttributeSentinel();
 
 bool haveAddressSpace() const;
-void setAddressSpace();
-void unsetAddressSpace();
-
-bool isOpenclGlobal() const;
-void setOpenclGlobal();
-void unsetOpenclGlobal();
-
-bool isOpenclLocal() const;
-void setOpenclLocal();
-void unsetOpenclLocal();
-
-bool isOpenclConstant() const;
-void setOpenclConstant();
-void unsetOpenclConstant();
+void setAddressSpace(address_space_enum space, unsigned value = 0);
 
 bool isVectorType() const;
 void setVectorType();
@@ -3167,6 +3160,7 @@ SgTypeModifier::SgTypeModifier(const SgTypeModifier &X) : SgModifier() {
   p_elaboratedTypeModifier = X.p_elaboratedTypeModifier;
   p_gnu_attribute_alignment = X.p_gnu_attribute_alignment;
   p_gnu_attribute_sentinel = X.p_gnu_attribute_sentinel;
+  p_address_space = X.p_address_space;
   p_address_space_value = X.p_address_space_value;
   p_vector_size = X.p_vector_size;
 }
@@ -3177,6 +3171,7 @@ SgTypeModifier &SgTypeModifier::operator=(const SgTypeModifier &X) {
   p_elaboratedTypeModifier = X.p_elaboratedTypeModifier;
   p_gnu_attribute_alignment = X.p_gnu_attribute_alignment;
   p_gnu_attribute_sentinel = X.p_gnu_attribute_sentinel;
+  p_address_space = X.p_address_space;
   p_address_space_value = X.p_address_space_value;
   p_vector_size = X.p_vector_size;
   return *this;
@@ -3322,43 +3317,13 @@ void SgTypeModifier::unsetGnuAttributeSentinel() {
 }
 
 bool SgTypeModifier::haveAddressSpace() const {
-  return checkBit(e_address_space__, p_modifierVector);
+  return p_address_space != e_no_address_space;
 }
-void SgTypeModifier::setAddressSpace() {
-  setBit(e_address_space__, p_modifierVector);
-}
-void SgTypeModifier::unsetAddressSpace() {
-  unsetBit(e_address_space__, p_modifierVector);
-}
-
-bool SgTypeModifier::isOpenclGlobal() const {
-  return checkBit(e_ocl_global__, p_modifierVector);
-}
-void SgTypeModifier::setOpenclGlobal() {
-  setBit(e_ocl_global__, p_modifierVector);
-}
-void SgTypeModifier::unsetOpenclGlobal() {
-  unsetBit(e_ocl_global__, p_modifierVector);
-}
-
-bool SgTypeModifier::isOpenclLocal() const {
-  return checkBit(e_ocl_local__, p_modifierVector);
-}
-void SgTypeModifier::setOpenclLocal() {
-  setBit(e_ocl_local__, p_modifierVector);
-}
-void SgTypeModifier::unsetOpenclLocal() {
-  unsetBit(e_ocl_local__, p_modifierVector);
-}
-
-bool SgTypeModifier::isOpenclConstant() const {
-  return checkBit(e_ocl_constant__, p_modifierVector);
-}
-void SgTypeModifier::setOpenclConstant() {
-  setBit(e_ocl_constant__, p_modifierVector);
-}
-void SgTypeModifier::unsetOpenclConstant() {
-  unsetBit(e_ocl_constant__, p_modifierVector);
+void SgTypeModifier::setAddressSpace(address_space_enum space,
+                                     unsigned value) {
+  ROSE_ASSERT(space == e_target_address_space || value == 0);
+  p_address_space = space;
+  p_address_space_value = value;
 }
 
 bool SgTypeModifier::isVectorType() const {
@@ -3393,6 +3358,8 @@ string $CLASSNAME::displayString() const {
        " ";
   s += std::string("gnu_attribute_sentinel = ") +
        Rose::StringUtility::numberToString((int)p_gnu_attribute_sentinel) + " ";
+  s += std::string("address_space = ") +
+       Rose::StringUtility::numberToString((int)p_address_space) + " ";
   s += std::string("address_space_value = ") +
        Rose::StringUtility::numberToString((int)p_address_space_value) + " ";
   s += std::string("vector_size = ") +
@@ -3420,8 +3387,7 @@ bool SgTypeModifier::isIdentity() const {
   // qualifiers and address spaces are semantic and must survive comparison.
   return !get_constVolatileModifier().isConst() &&
          !get_constVolatileModifier().isVolatile() && !isRestrict() &&
-         !isAtomic() && !isVectorType() && !haveAddressSpace() &&
-         !isOpenclGlobal() && !isOpenclLocal() && !isOpenclConstant();
+         !isAtomic() && !isVectorType() && !haveAddressSpace();
 }
 
 bool operator==(const $CLASSNAME &lhs, const $CLASSNAME &rhs) {
@@ -3433,6 +3399,7 @@ bool operator==(const $CLASSNAME &lhs, const $CLASSNAME &rhs) {
           rhs.get_gnu_attribute_alignment()) &&
          (lhs.get_gnu_attribute_sentinel() ==
           rhs.get_gnu_attribute_sentinel()) &&
+         (lhs.get_address_space() == rhs.get_address_space()) &&
          (lhs.get_address_space_value() == rhs.get_address_space_value()) &&
          (lhs.get_vector_size() == rhs.get_vector_size());
 }
