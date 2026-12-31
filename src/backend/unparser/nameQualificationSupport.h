@@ -39,6 +39,12 @@ bool isExactCLexicalRecordTagSourceSurface(
     const SgDeclarationStatement *declaration,
     const SgScopeStatement *structuralScope);
 
+// Whether `declaration` is `friend class C;` as a member of `structuralScope`,
+// with C as a class of another scope.
+bool isExactLexicalFriendClassSourceSurface(
+    const SgDeclarationStatement *declaration,
+    const SgScopeStatement *structuralScope);
+
 class NameQualificationInheritedAttribute {
 private:
   SgScopeStatement *currentScope;

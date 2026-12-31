@@ -23,6 +23,7 @@ set(CXX_TESTCODES
   rex_frontend_switch_init_function_declaration.cpp
   rex_frontend_for_init_function_declaration.cpp
   rex_frontend_friend_member_constructor.cpp
+  rex_frontend_friend_classes.cpp
   rex_frontend_friend_types.cpp
   rex_frontend_friend_specialization_member_qualifier.cpp
   rex_frontend_specialization_named_before_written.cpp
@@ -9611,6 +9612,7 @@ foreach(_source
   rex_frontend_explicit_instantiation_directives
   rex_frontend_explicit_member_instantiations
   rex_frontend_extern_template_functions
+  rex_frontend_friend_classes
   rex_frontend_friend_specializations
   rex_frontend_friend_templates
   rex_frontend_friend_types
