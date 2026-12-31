@@ -23289,6 +23289,24 @@ SgTemplateParameter *ClangToSageTranslator::translateTemplateParameterImpl(
   return sg_param;
 }
 
+// The scope that a qualifier names, null if it depends on a template parameter
+// or is no class or namespace
+static clang::DeclContext *
+scopeOfQualifier(clang::NestedNameSpecifier qualifier,
+                 clang::TranslationUnitDecl *translation_unit) {
+  if (qualifier.getKind() == clang::NestedNameSpecifier::Kind::Global)
+    return translation_unit;
+  if (qualifier.getKind() == clang::NestedNameSpecifier::Kind::Namespace)
+    return const_cast<clang::NamespaceDecl *>(
+        qualifier.getAsNamespaceAndPrefix().Namespace->getNamespace());
+  if (qualifier.isDependent())
+    return nullptr;
+  clang::CXXRecordDecl *record = qualifier.getAsRecordDecl();
+  return record != nullptr && record->getDefinition() != nullptr
+             ? record->getDefinition()
+             : record;
+}
+
 void ClangToSageTranslator::translateDeclarationsNamedInDirectives(
     clang::TranslationUnitDecl *translation_unit) {
   if (p_openmp_pragma_callback == nullptr)
@@ -51978,6 +51996,9 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::BaseUsingDecl *using_decl,
   }
   const UsingDeclarationSpelling spelling =
       usingDeclarationSpelling(exact_surface_using);
+  clang::DeclContext *nominated_context = scopeOfQualifier(
+      spelling.qualifier.getNestedNameSpecifier(),
+      p_compiler_instance->getASTContext().getTranslationUnitDecl());
   std::string source_terminal_name;
   if (!semantic_only_using || semantic_generated_statement_using) {
     source_terminal_name = trimWhitespace(getSourceText(spelling.name));
@@ -52329,6 +52350,9 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::BaseUsingDecl *using_decl,
     SgUsingDeclarationStatement *using_stmt =
         new SgUsingDeclarationStatement(nullptr, sg_ctor_name);
     using_stmt->set_is_inheriting_constructor(true);
+    if (nominated_context != nullptr)
+      using_stmt->set_named_scope(
+          resolveScopeFromDeclContext(nominated_context));
     if (semantic_only_using) {
       setSynthesizedFileInfo(sg_ctor_name);
       mark_compiler_generated_frontend_specific(sg_ctor_name);
@@ -52624,24 +52648,7 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::BaseUsingDecl *using_decl,
   // UsingDecl still has an exact target: look it up in the explicitly written
   // qualifier instead of inventing a target from the derived scope.
   if (!resolved && using_decl->shadow_size() == 0) {
-    clang::NestedNameSpecifier qualifier =
-        spelling.qualifier.getNestedNameSpecifier();
-    clang::DeclContext *nominated_context = nullptr;
-    if (clang::CXXRecordDecl *record = qualifier.getAsRecordDecl()) {
-      if (clang::CXXRecordDecl *definition = record->getDefinition()) {
-        record = definition;
-      }
-      nominated_context = record;
-    } else if (qualifier.getKind() ==
-               clang::NestedNameSpecifier::Kind::Namespace) {
-      const clang::NamespaceBaseDecl *namespace_base =
-          qualifier.getAsNamespaceAndPrefix().Namespace;
-      const clang::NamespaceDecl *namespace_decl =
-          namespace_base != nullptr ? namespace_base->getNamespace() : nullptr;
-      nominated_context = const_cast<clang::NamespaceDecl *>(namespace_decl);
-    }
-
-    if (nominated_context == nullptr || qualifier.isDependent()) {
+    if (nominated_context == nullptr) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[using-declaration-qualifier]: "
               "UsingDecl=%p name=%s has no exact nondependent nominated "
@@ -52693,6 +52700,9 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::BaseUsingDecl *using_decl,
 
   SgUsingDeclarationStatement *using_stmt =
       new SgUsingDeclarationStatement(sg_target_decl, sg_init_name);
+  if (nominated_context != nullptr)
+    using_stmt->set_named_scope(normalize_using_target_scope(
+        resolveScopeFromDeclContext(nominated_context)));
   const bool owns_initialized_name =
       sg_init_name != nullptr && sg_init_name->get_parent() == using_stmt;
   if (semantic_only_using) {

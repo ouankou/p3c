@@ -5550,8 +5550,9 @@ void collectDelayedDeclarationDependencies(
                                        "initializedName")})
       if (target != 0)
         ids.insert(target);
-    if (uint64_t scope = singleEdgeTarget(record, "scope"))
-      ids.insert(scope);
+    for (const char *field : {"scope", "named_scope"})
+      if (uint64_t scope = singleEdgeTarget(record, field))
+        ids.insert(scope);
     return;
   }
   if (record.kind == "SgNamespaceAliasDeclarationStatement") {
@@ -6110,6 +6111,8 @@ void buildDelayedDeclaration(
       ownership.borrow(name);
     auto *declaration = isSgUsingDeclarationStatement(
         ownership.own(createNodeFromRecord(record, nullptr, nodes)));
+    if (uint64_t scope = singleEdgeTarget(record, "named_scope"))
+      declaration->set_named_scope(nodeByIdAs<SgScopeStatement>(nodes, scope));
     publish_scope(declaration);
     publishConstructedDeclaration(ast, record, flags, declaration, nodes,
                                   construction);
