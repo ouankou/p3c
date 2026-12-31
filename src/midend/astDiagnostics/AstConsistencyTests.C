@@ -344,6 +344,23 @@ void validateVariableBaseTypeDefinitionOwner(
     ROSE_ABORT();
   }
 }
+
+bool isInTemplateInstance(const SgNode *node) {
+  for (; node != nullptr; node = node->get_parent())
+    if (isSgTemplateInstantiationDefn(node) != nullptr ||
+        isSgTemplateInstantiationFunctionDecl(node) != nullptr ||
+        isSgTemplateInstantiationMemberFunctionDecl(node) != nullptr)
+      return true;
+  return false;
+}
+
+// Whether a function is an instance of a template, or belongs to one. It can
+// have default arguments that only the template owns.
+bool isPartOfTemplateInstance(const SgFunctionDeclaration *function) {
+  return isInTemplateInstance(function) ||
+         isInTemplateInstance(function->get_scope());
+}
+
 } // namespace
 
 /*! \file
@@ -1063,14 +1080,16 @@ TestAstProperties::evaluateSynthesizedAttribute(SgNode *node,
       ROSE_ASSERT(type != initializedName->get_type());
       ROSE_ASSERT(type->get_parent() == initializedName);
     }
-    if (initializedName->get_deduction_guide_default_available()) {
+    if (initializedName->get_default_argument_available()) {
       auto *parameters =
           isSgFunctionParameterList(initializedName->get_parent());
-      auto *guide = parameters != nullptr
-                        ? isSgFunctionDeclaration(parameters->get_parent())
-                        : nullptr;
-      ROSE_ASSERT(guide != nullptr && guide->get_is_deduction_guide());
-      ROSE_ASSERT(guide->get_parameterList() == parameters);
+      auto *function = parameters != nullptr
+                           ? isSgFunctionDeclaration(parameters->get_parent())
+                           : nullptr;
+      ROSE_ASSERT(function != nullptr);
+      ROSE_ASSERT(function->get_is_deduction_guide() ||
+                  isPartOfTemplateInstance(function));
+      ROSE_ASSERT(function->get_parameterList() == parameters);
       ROSE_ASSERT(initializedName->get_initializer() == nullptr);
     }
     std::set<SgInitializedName *> redeclarationChain;

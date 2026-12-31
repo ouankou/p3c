@@ -991,7 +991,7 @@ InitializedNameRoles initializedNameRolesFromJson(const JsonValue &properties) {
       requiredPreinitialization(properties, "SgInitializedName");
   (void)properties.requiredBool("is_parameter_pack");
   (void)properties.requiredBool("is_pack_element");
-  (void)properties.requiredBool("deduction_guide_default_available");
+  (void)properties.requiredBool("default_argument_available");
   roles.ctor_source_order = requiredOptionalUnsignedInteger(
       properties, "ctor_initializer_source_order", "SgInitializedName");
   roles.ctor_pack_expansion =

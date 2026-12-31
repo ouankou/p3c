@@ -4749,8 +4749,7 @@ void InitializedNameMetadata::initialize(SgInitializedName *name) const {
       assignment_copy_constructor_syntax);
   name->set_is_parameter_pack(parameter_pack);
   name->set_is_pack_element(pack_element);
-  name->set_deduction_guide_default_available(
-      deduction_guide_default_available);
+  name->set_default_argument_available(default_argument_available);
   name->set_needs_definitions(needs_definitions);
   name->set_generated_variable_role(generated_role);
   name->get_storageModifier().set_modifier(storage_modifier);

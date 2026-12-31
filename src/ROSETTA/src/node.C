@@ -901,10 +901,12 @@ void Grammar::setUpNodes() {
   InitializedName.setDataPrototype(
       "bool", "is_pack_element", "= false", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InitializedName.setDataPrototype("bool", "deduction_guide_default_available",
-                                   "= false", NO_CONSTRUCTOR_PARAMETER,
-                                   BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-                                   NO_DELETE, COPY_DATA);
+  // Whether a parameter without an initializer has a default argument, too. In
+  // implicit deduction guides and in instances of templates that no call has
+  // completed, only the constructor or the template knows its value.
+  InitializedName.setDataPrototype(
+      "bool", "default_argument_available", "= false", NO_CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE, COPY_DATA);
 
   LambdaCapture.setFunctionSource(
       "SOURCE_LAMBDA_CAPTURE_POST_CONSTRUCTION_INITIALIZATION",

@@ -71005,16 +71005,20 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         if (semantic_defaults) {
           // An uninstantiated default belongs to the template pattern. A
           // concrete Clang default belongs to this exact semantic parameter.
+          if (clang_param->hasUninstantiatedDefaultArg()) {
+            ROSE_ASSERT(param->get_initializer() == nullptr);
+            param->set_default_argument_available(true);
+            continue;
+          }
           if (clang_param->hasDefaultArg() &&
-              !clang_param->hasUnparsedDefaultArg() &&
-              !clang_param->hasUninstantiatedDefaultArg())
+              !clang_param->hasUnparsedDefaultArg())
             default_arg = clang_param->getDefaultArg();
         } else {
           default_arg = getParmVarDeclDefaultArgExpr(clang_param);
         }
         if (default_arg == nullptr) {
           if (param->get_initializer() != nullptr ||
-              param->get_deduction_guide_default_available()) {
+              param->get_default_argument_available()) {
             fprintf(stderr,
                     "REX_FRONTEND_INVARIANT[parameter-default-surface]: "
                     "function=%s %s parameter=%zu acquired a default "
@@ -71038,7 +71042,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           ROSE_ASSERT(param->get_initializer() == nullptr);
           // LLVM 23 deduction guides use opaque defaults only as availability
           // markers; the corresponding constructors own the actual values.
-          param->set_deduction_guide_default_available(true);
+          param->set_default_argument_available(true);
           continue;
         }
 
