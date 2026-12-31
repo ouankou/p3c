@@ -117,19 +117,8 @@ bool isConstObj(const SgType *type);
 //! its types
 std::set<std::string> namedTemplateParameters(SgNode *root);
 
-//! A new use of a template parameter's type, without the ellipsis of a pack
-SgTemplateType *templateParameterUse(const SgTemplateType *type);
-
 //! The name of a template parameter, or an empty string
 std::string templateParameterName(const SgTemplateParameter *param);
-
-//! Publish the exact use-site pack-expansion surface for an argument that
-//! references a template parameter.  A type parameter's SgTemplateType owns
-//! the ellipsis in its declaration; the SgTemplateArgument owns the ellipsis
-//! in a generated template-id use.
-ROSE_DLL_API void
-publishTemplateParameterPackExpansion(const SgTemplateParameter *parameter,
-                                      SgTemplateArgument *argument);
 
 //! Collect variables suitable for using pointer dereferencing
 ROSE_DLL_API void collectPointerDereferencingVarSyms(const SgStatement *s,

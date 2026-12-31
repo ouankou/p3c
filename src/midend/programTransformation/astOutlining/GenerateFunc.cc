@@ -2137,7 +2137,7 @@ static void bindRenamedParameters(const std::set<SgType *> &types,
             use->get_template_parameter_position() ==
                 from_type->get_template_parameter_position())
           type_bindings.insertCopiedNodePair(
-              use, ASTtools::templateParameterUse(to_type));
+              use, SageBuilder::buildTemplateParameterUse(to_type));
       }
     }
   }

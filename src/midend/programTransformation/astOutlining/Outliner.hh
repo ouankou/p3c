@@ -88,9 +88,6 @@ void takeIncludedCode(const std::vector<SgStatement *> &regions);
 //! initializer, in regions to be outlined and what can move with them.
 void useConstantValues(const std::vector<SgStatement *> &regions);
 
-//! Remove the positions of the nodes in a tree, so that they can get new ones.
-void removeSourcePositions(SgNode *tree);
-
 //! Replace the types that the nodes of a tree use according to a copy map.
 void projectTypes(SgNode *root, SgCopyHelp &bindings);
 

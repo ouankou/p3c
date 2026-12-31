@@ -297,7 +297,7 @@ private:
     SgExpression *value = valueOf(use->get_symbol()->get_declaration());
     // Types can be shared, so their expressions belong to no place in a file.
     if (SageInterface::hasSemanticOnlyFrontendSourcePosition(use)) {
-      Outliner::removeSourcePositions(value);
+      SageInterface::removeSourcePositions(value);
       for (SgExpression *part :
            SageInterface::querySubTree<SgExpression>(value, V_SgExpression))
         SageBuilder::initializeSemanticExpressionSourceProvenance(part);
