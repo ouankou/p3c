@@ -1483,6 +1483,11 @@ void Grammar::setUpSupport() {
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
   TypeModifier.setDataPrototype(
+      "SgTypeModifier::address_space_enum", "address_space",
+      "= SgTypeModifier::e_no_address_space", NO_CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
+
+  TypeModifier.setDataPrototype(
       "unsigned", "address_space_value", "= 0", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 

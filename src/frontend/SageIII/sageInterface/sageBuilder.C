@@ -6065,13 +6065,7 @@ SgType *unqualifiedParameterType(SgType *type) {
   if (isSgArrayType(base->stripType(SgType::STRIP_TYPEDEF_TYPE |
                                     SgType::STRIP_MODIFIER_TYPE |
                                     SgType::STRIP_DECLTYPE_TYPE)) == nullptr) {
-    if (modifier.haveAddressSpace()) {
-      modifier.unsetAddressSpace();
-      modifier.set_address_space_value(0);
-    }
-    modifier.unsetOpenclGlobal();
-    modifier.unsetOpenclLocal();
-    modifier.unsetOpenclConstant();
+    modifier.setAddressSpace(SgTypeModifier::e_no_address_space);
   }
   if (base == qualified->get_base_type() &&
       modifier == qualified->get_typeModifier())

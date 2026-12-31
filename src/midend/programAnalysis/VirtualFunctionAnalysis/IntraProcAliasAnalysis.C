@@ -76,10 +76,10 @@ unsigned addressBits(const SgCastExp *cast) {
       } else if (auto *qualified = isSgModifierType(type)) {
         const auto &modifier = qualified->get_typeModifier();
         // The recorded ABI supplies only the default address-space layout.
-        ROSE_ASSERT((!modifier.haveAddressSpace() ||
-                     modifier.get_address_space_value() == 0) &&
-                    !modifier.isOpenclGlobal() && !modifier.isOpenclLocal() &&
-                    !modifier.isOpenclConstant());
+        ROSE_ASSERT(!modifier.haveAddressSpace() ||
+                    (modifier.get_address_space() ==
+                         SgTypeModifier::e_target_address_space &&
+                     modifier.get_address_space_value() == 0));
         type = qualified->get_base_type();
       } else {
         break;

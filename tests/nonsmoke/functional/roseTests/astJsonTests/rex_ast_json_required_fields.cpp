@@ -12314,7 +12314,7 @@ void requireTypeModifierRoundTrip() {
       SgElaboratedTypeModifier::e_struct);
   expected.set_gnu_attribute_alignment(32);
   expected.set_gnu_attribute_sentinel(7);
-  expected.set_address_space_value(5);
+  expected.setAddressSpace(SgTypeModifier::e_target_address_space, 5);
   expected.set_vector_size(16);
   for (int flag = 0; flag < SgTypeModifier::e_last_modifier; ++flag) {
     SgBitVector bits(SgTypeModifier::e_last_modifier, false);
@@ -12376,6 +12376,8 @@ void requireTypeModifierRoundTrip() {
              {"type_elaborated_modifier", "1000"},
              {"type_gnu_attribute_alignment", "2147483648"},
              {"type_gnu_attribute_alignment", "-2147483649"},
+             {"type_address_space", "1000"},
+             {"type_address_space", "3"},
              {"type_address_space_value", "-1"},
              {"type_address_space_value", "4294967296"},
              {"type_vector_size", "-1"},

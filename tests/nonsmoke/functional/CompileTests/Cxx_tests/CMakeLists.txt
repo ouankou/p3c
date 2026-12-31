@@ -66,6 +66,7 @@ set(CXX_TESTCODES
   rex_frontend_unsigned_constructions.cpp
   rex_frontend_user_defined_literal_classes.cpp
   rex_frontend_friend_templates.cpp
+  rex_frontend_address_spaces.cpp
   rex_frontend_attributes.cpp
   rex_frontend_auto_keywords.cpp
   rex_frontend_bit_int.cpp
@@ -9583,6 +9584,7 @@ set_tests_properties(Cxx_tests_rex_frontend_specialization_storage_linked
   PROPERTIES LABELS "Cxx_tests;rex;CFE")
 
 foreach(_source
+  rex_frontend_address_spaces
   rex_frontend_anonymous_union_members
   rex_frontend_attributes
   rex_frontend_auto_keywords
