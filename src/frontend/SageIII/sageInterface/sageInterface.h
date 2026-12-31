@@ -2425,26 +2425,6 @@ ROSE_DLL_API void appendStatement(SgStatement *stmt,
 ROSE_DLL_API void appendStatementList(const std::vector<SgStatement *> &stmt,
                                       SgScopeStatement *scope);
 
-//! Capture the primary source file's preprocessing directives in physical
-//! source order.  The returned values are independent of later AST mutations.
-ROSE_DLL_API std::vector<PreprocessingInfo>
-collectCppDirectiveSnapshot(SgSourceFile *file);
-
-//! Return the exact system/application role of every direct textual include in
-//! a source file, keyed by its source spelling.  A lazily absent graph root is
-//! accepted only when the exact primary preprocessing stream proves that the
-//! source has no includes.  Conflicting or incomplete include-graph ownership
-//! is a frontend invariant violation.
-ROSE_DLL_API std::map<std::string, bool>
-collectDirectIncludeSystemRoles(SgSourceFile *file);
-
-ROSE_DLL_API void appendStatementWithDependentDeclaration(
-    SgDeclarationStatement *decl, SgGlobal *scope,
-    SgFunctionDeclaration *source_call_declaration, bool excludeHeaderFiles,
-    const std::vector<PreprocessingInfo> &original_directives,
-    const std::vector<SgDeclarationStatement *> &original_dependencies,
-    SgSourceFile *original_source_file);
-
 //! Prepend a statement to the beginning of an explicit lexical scope, handling
 //! side effects as appropriate.
 ROSE_DLL_API void prependStatement(SgStatement *stmt, SgScopeStatement *scope);
@@ -3111,10 +3091,6 @@ unsigned long long getIntegerConstantValue(SgValueExp *expr);
 //! enclosing namespace.
 std::vector<SgDeclarationStatement *>
 getDependentDeclarations(SgStatement *stmt);
-
-ROSE_DLL_API std::vector<SgDeclarationStatement *>
-collectDependentDeclarations(SgStatement *stmt, bool includeHeaderDeclarations,
-                             int originalPhysicalFileId);
 
 //! Insert an expression (new_exp )before another expression (anchor_exp) has
 //! possible side effects, without changing the original semantics. This is
