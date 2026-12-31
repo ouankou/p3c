@@ -214,15 +214,6 @@ SgStatement *buildParallel(const RoupOmpDirective &tree,
   return parallel;
 }
 
-SgStatement *buildMetadirective(const RoupOmpDirective &tree,
-                                const OpenMPClauses &clauses,
-                                SgStatement *body) {
-  auto *directive = withBody<SgOmpMetadirectiveStatement>(body);
-  directive->set_source_form_is_begin(
-      tree.kind == ROUP_OMP_DIRECTIVE_KIND_BEGIN_METADIRECTIVE);
-  return withClauses(directive, tree, clauses);
-}
-
 SgStatement *buildCritical(const RoupOmpDirective &tree,
                            const OpenMPClauses &clauses, SgStatement *body) {
   const std::string name = tree.parameter != nullptr
@@ -556,8 +547,6 @@ SgStatement *buildWithBody(const RoupOmpDirective &tree,
     return buildConstruct<SgOmpAssumeStatement>(tree, clauses, body);
   case ROUP_OMP_DIRECTIVE_KIND_ATOMIC:
     return buildConstruct<SgOmpAtomicStatement>(tree, clauses, body);
-  case ROUP_OMP_DIRECTIVE_KIND_BEGIN_METADIRECTIVE:
-    return buildMetadirective(tree, clauses, body);
   case ROUP_OMP_DIRECTIVE_KIND_CRITICAL:
     return buildCritical(tree, clauses, body);
   case ROUP_OMP_DIRECTIVE_KIND_DISPATCH:
@@ -596,8 +585,9 @@ SgStatement *buildWithBody(const RoupOmpDirective &tree,
   case ROUP_OMP_DIRECTIVE_KIND_MASTER_TASKLOOP_SIMD:
     return buildConstruct<SgOmpMasterTaskloopSimdStatement>(tree, clauses,
                                                             body);
+  case ROUP_OMP_DIRECTIVE_KIND_BEGIN_METADIRECTIVE:
   case ROUP_OMP_DIRECTIVE_KIND_METADIRECTIVE:
-    return buildMetadirective(tree, clauses, body);
+    return buildConstruct<SgOmpMetadirectiveStatement>(tree, clauses, body);
   case ROUP_OMP_DIRECTIVE_KIND_ORDERED:
     return buildConstruct<SgOmpOrderedStatement>(tree, clauses, body);
   case ROUP_OMP_DIRECTIVE_KIND_PARALLEL:

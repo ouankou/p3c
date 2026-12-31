@@ -9147,16 +9147,9 @@ void UnparseLanguageIndependentConstructs::unparseOmpDirectivePrefixAndName(
     break;
   }
   case V_SgOmpMetadirectiveStatement: {
-    SgOmpMetadirectiveStatement *metadirective =
-        isSgOmpMetadirectiveStatement(stmt);
-    ROSE_ASSERT(metadirective != nullptr);
-    if (metadirective->get_source_form_is_begin()) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[omp-metadirective-source-form]: begin "
-              "metadirective has no C/C++ source form\n");
-      ROSE_ABORT();
-    }
-    curprint(string("metadirective"));
+    if (stmt->get_directive_end_kind() == SgStatement::e_directive_end_explicit)
+      curprint("begin ");
+    curprint("metadirective");
     break;
   }
   case V_SgOmpParallelStatement: {
@@ -9667,30 +9660,21 @@ void UnparseLanguageIndependentConstructs::unparseOmpGenericStatement(
       ROSE_ABORT();
     } else {
       SgUnparse_Info ninfo(info);
+      unparseStatement(b_stmt->get_body(), ninfo);
       if (emit_cxx_explicit_end) {
-        if (SgBasicBlock *body_block = isSgBasicBlock(b_stmt->get_body())) {
-          unparseAttachedPreprocessingInfo(body_block, ninfo,
-                                           PreprocessingInfo::before);
-          for (SgStatement *body_stmt : body_block->get_statements()) {
-            if (body_stmt == nullptr) {
-              fprintf(stderr,
-                      "REX_AST_INVARIANT[omp-directive-body]: %s body contains "
-                      "a null statement\n",
-                      stmt->class_name().c_str());
-              ROSE_ABORT();
-            }
-            SgUnparse_Info body_info(ninfo);
-            unparseStatement(body_stmt, body_info);
-          }
-          unparseAttachedPreprocessingInfo(body_block, ninfo,
-                                           PreprocessingInfo::inside);
-          unparseAttachedPreprocessingInfo(body_block, ninfo,
-                                           PreprocessingInfo::after);
-        } else {
-          unparseStatement(b_stmt->get_body(), ninfo);
+        if (isSgOmpMetadirectiveStatement(stmt) == nullptr) {
+          fprintf(stderr,
+                  "REX_UNPARSE_INVARIANT[omp-directive-end-kind]: %s has no "
+                  "END directive\n",
+                  stmt->class_name().c_str());
+          ROSE_ABORT();
         }
-      } else {
-        unparseStatement(b_stmt->get_body(), ninfo);
+        withExactDirectiveLanguageContext(unp, info, [&] {
+          emit_forced_newline(unp);
+          unparseOmpPrefix(info);
+          curprint("end metadirective");
+          unp->u_sage->curprint_newline();
+        });
       }
     }
   }
