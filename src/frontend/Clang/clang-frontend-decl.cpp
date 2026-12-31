@@ -23288,59 +23288,84 @@ SgTemplateParameter *ClangToSageTranslator::translateTemplateParameterImpl(
   return sg_param;
 }
 
-void ClangToSageTranslator::materializeCapturedOpenMPReferencedEnumConstants(
+void ClangToSageTranslator::translateDeclarationsNamedInDirectives(
     clang::TranslationUnitDecl *translation_unit) {
-  translation_unit =
-      llvm::dyn_cast_or_null<clang::TranslationUnitDecl>(translation_unit);
-  if (translation_unit == nullptr || p_openmp_pragma_callback == nullptr ||
-      p_sage_source_file == nullptr || !p_sage_source_file->get_openmp()) {
+  if (p_openmp_pragma_callback == nullptr)
     return;
-  }
-
-  const std::set<std::string> referenced_identifiers =
-      p_openmp_pragma_callback->getStructuredOpenMPIdentifierSpellings();
-  if (referenced_identifiers.empty()) {
+  const std::set<std::string> names =
+      p_openmp_pragma_callback->identifiersOfDirectives();
+  if (names.empty())
     return;
-  }
 
-  std::vector<clang::EnumConstantDecl *> declarations;
+  std::vector<clang::NamedDecl *> declarations;
+  const auto add = [&](clang::NamedDecl *declaration) {
+    if (std::none_of(declaration->redecls_begin(), declaration->redecls_end(),
+                     [&](clang::Decl *other) {
+                       return p_decl_translation_map.count(other) != 0;
+                     }))
+      declarations.push_back(declaration);
+  };
+  // The functions, types and variables of a file or namespace.  A name of
+  // several functions needs C++'s overload resolution.
+  const auto add_names = [&](clang::DeclContext *context) {
+    for (const std::string &name : names) {
+      std::vector<clang::NamedDecl *> found;
+      for (clang::NamedDecl *declaration :
+           context->lookup(&translation_unit->getASTContext().Idents.get(name)))
+        if (llvm::isa<clang::TagDecl>(declaration))
+          add(declaration);
+        else
+          found.push_back(declaration);
+      if (found.size() == 1 &&
+          (llvm::isa<clang::FunctionDecl, clang::TypedefNameDecl,
+                     clang::VarDecl>(found.front())))
+        add(found.front());
+    }
+  };
   std::set<clang::DeclContext *> visited;
   std::function<void(clang::DeclContext *)> collect =
       [&](clang::DeclContext *context) {
-        if (context == nullptr || !visited.insert(context).second) {
+        if (context == nullptr || !visited.insert(context).second)
           return;
-        }
+        // A directive names the members of a namespace with its name.
+        const auto *space = llvm::dyn_cast<clang::NamespaceDecl>(context);
+        if (context == context->getPrimaryContext() &&
+            (context->isTranslationUnit() ||
+             (space != nullptr && names.count(space->getNameAsString()) != 0)))
+          add_names(context);
         for (clang::Decl *declaration : context->decls()) {
-
-          if (clang::EnumConstantDecl *enumerator =
-                  llvm::dyn_cast_or_null<clang::EnumConstantDecl>(
-                      declaration)) {
-            const std::string name = enumerator->getNameAsString();
-            if (!name.empty() && referenced_identifiers.count(name) != 0 &&
-                p_decl_translation_map.count(enumerator) == 0) {
-              declarations.push_back(enumerator);
-            }
-          }
-          collect(llvm::dyn_cast_or_null<clang::DeclContext>(declaration));
+          if (auto *enumerator =
+                  llvm::dyn_cast<clang::EnumConstantDecl>(declaration);
+              enumerator != nullptr &&
+              names.count(enumerator->getNameAsString()) != 0)
+            add(enumerator);
+          collect(llvm::dyn_cast<clang::DeclContext>(declaration));
         }
       };
   collect(translation_unit);
 
   SageBuilder::pushScopeStack(getGlobalScope());
-  for (clang::EnumConstantDecl *declaration : declarations) {
-    SgInitializedName *translated =
-        isSgInitializedName(TraverseOnDemand(declaration));
+  for (clang::NamedDecl *declaration : declarations) {
+    SgNode *translated = TraverseOnDemand(declaration);
+    if (translated == nullptr) {
+      std::cerr << "REX_CFE_PRAGMA_INVARIANT[directive-name]: the declaration "
+                   "of '"
+                << declaration->getNameAsString()
+                << "' in a directive has no translation\n";
+      ROSE_ABORT();
+    }
+    if (!llvm::isa<clang::EnumConstantDecl>(declaration))
+      continue;
+    SgInitializedName *enumerator = isSgInitializedName(translated);
     SgSymbol *symbol =
-        translated != nullptr && translated->get_scope() != nullptr
-            ? translated->get_scope()->find_symbol_from_declaration(translated)
+        enumerator != nullptr && enumerator->get_scope() != nullptr
+            ? enumerator->get_scope()->find_symbol_from_declaration(enumerator)
             : nullptr;
-    if (translated == nullptr || isSgEnumFieldSymbol(symbol) == nullptr ||
+    if (isSgEnumFieldSymbol(symbol) == nullptr ||
         symbol->get_name().getString() != declaration->getNameAsString()) {
-      std::cerr
-          << "REX_CFE_PRAGMA_INVARIANT[host-enumerator-materialization]: "
-             "captured OpenMP identifier '"
-          << declaration->getNameAsString()
-          << "' has no exact ordinary C/C++ enum declaration and Sage symbol\n";
+      std::cerr << "REX_CFE_PRAGMA_INVARIANT[directive-name]: the enumerator '"
+                << declaration->getNameAsString()
+                << "' in a directive has no exact symbol\n";
       ROSE_ABORT();
     }
   }
