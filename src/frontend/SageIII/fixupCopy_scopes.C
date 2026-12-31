@@ -236,39 +236,48 @@ requireExactMappedDeclaration(const SgDeclarationStatement *original,
   return copy;
 }
 
+// The edges from an owner to the nodes that it can own
+class DirectOwnerEdges {
+public:
+  explicit DirectOwnerEdges(const SgNode *owner) {
+    if (owner == nullptr)
+      return;
+    const auto *function = isSgFunctionDeclaration(const_cast<SgNode *>(owner));
+    const bool sharesParameters =
+        function != nullptr && function->get_oldStyleDefinition() &&
+        function->get_parameterList() == function->get_parameterList_syntax();
+    // Structural ownership is broader than default AST traversal.  In
+    // particular, originalExpressionTree is intentionally non-traversal to
+    // avoid visiting both folded semantic values and their exact source tree,
+    // but it is a CLONE_TREE data-member edge with an exact parent.  Copy
+    // validation must use the complete declared pointer topology, as reset
+    // parent and unparser provenance validation do, or a valid cloned source
+    // expression appears spuriously unowned.
+    for (const std::pair<SgNode *, std::string> &edge :
+         owner->returnDataMemberPointers()) {
+      // OpenMP's typed execution graph is a semantic overlay.  A structured
+      // child can therefore appear once through its owning `body` field and a
+      // second time in `omp_children`; only the former is a structural owner.
+      // Likewise `omp_parent` is never an ownership edge.
+      if (edge.first != nullptr && edge.second != "omp_parent" &&
+          edge.second != "omp_children" &&
+          (!sharesParameters || edge.second != "parameterList_syntax"))
+        nodes.push_back(edge.first);
+    }
+    std::sort(nodes.begin(), nodes.end());
+  }
+
+  size_t count(const SgNode *child) const {
+    const auto edges = std::equal_range(nodes.begin(), nodes.end(), child);
+    return edges.second - edges.first;
+  }
+
+private:
+  std::vector<const SgNode *> nodes;
+};
+
 size_t countDirectOwnerEdges(const SgNode *owner, const SgNode *child) {
-  if (owner == NULL || child == NULL) {
-    return 0;
-  }
-  size_t count = 0;
-  // Structural ownership is broader than default AST traversal.  In
-  // particular, originalExpressionTree is intentionally non-traversal to
-  // avoid visiting both folded semantic values and their exact source tree,
-  // but it is a CLONE_TREE data-member edge with an exact parent.  Copy
-  // validation must use the complete declared pointer topology, as reset
-  // parent and unparser provenance validation do, or a valid cloned source
-  // expression appears spuriously unowned.
-  for (const std::pair<SgNode *, std::string> &edge :
-       owner->returnDataMemberPointers()) {
-    // OpenMP's typed execution graph is a semantic overlay.  A structured
-    // child can therefore appear once through its owning `body` field and a
-    // second time in `omp_children`; only the former is a structural owner.
-    // Likewise `omp_parent` is never an ownership edge.
-    if (edge.second == "omp_parent" || edge.second == "omp_children") {
-      continue;
-    }
-    if (edge.first == child) {
-      ++count;
-    }
-  }
-  const auto *function = isSgFunctionDeclaration(const_cast<SgNode *>(owner));
-  if (function != nullptr && function->get_oldStyleDefinition() &&
-      function->get_parameterList() == child &&
-      function->get_parameterList_syntax() == child) {
-    ROSE_ASSERT(count >= 2);
-    --count;
-  }
-  return count;
+  return DirectOwnerEdges(owner).count(child);
 }
 
 SgNode *requireExactCopiedOwnedChild(const SgNode *originalOwner,
@@ -3386,6 +3395,9 @@ void validateExactCopiedOwnedList(const SgNode *originalOwner,
     ROSE_ABORT();
   }
 
+  // A scope of the standard library has thousands of declarations.
+  const DirectOwnerEdges originalEdges(originalOwner);
+  const DirectOwnerEdges copyEdges(copyOwner);
   std::unordered_set<const SgNode *> seenCopies;
   seenCopies.reserve(copyList.size());
   for (size_t index = 0; index < originalList.size(); ++index) {
@@ -3407,9 +3419,9 @@ void validateExactCopiedOwnedList(const SgNode *originalOwner,
         requireExactMappedNode(originalChild, help, relation);
     if (copyChild != expectedCopy || !seenCopies.insert(copyChild).second ||
         originalChild->get_parent() != originalOwner ||
-        countDirectOwnerEdges(originalOwner, originalChild) != 1 ||
+        originalEdges.count(originalChild) != 1 ||
         copyChild->get_parent() != copyOwner ||
-        countDirectOwnerEdges(copyOwner, copyChild) != 1) {
+        copyEdges.count(copyChild) != 1) {
       fprintf(stderr,
               "REX_COPY_INVARIANT[owned-list-order-owner]: relation=%s "
               "index=%zu original-owner=%p child=%p parent=%p copy-owner=%p "
@@ -5002,6 +5014,73 @@ void validateDefaultArgument(SgCxxDefaultInitExp *use) {
                     allocation->get_allocation_implicit_argument_count()));
 }
 
+[[noreturn]] void failCopiedOwner(const SgNode *original, const SgNode *copy,
+                                  const SgNode *copiedOwner) {
+  const auto describe = [](const SgNode *node) {
+    return node != nullptr ? node->class_name() : std::string("<null>");
+  };
+  const SgNode *originalOwner = original->get_parent();
+  const Sg_File_Info *position = original->get_file_info();
+  fprintf(stderr,
+          "REX_COPY_INVARIANT[structural-owner-map]: original=%p/%s "
+          "at %s:%d owner=%p/%s edges=%zu copy=%p/%s owner=%p/%s "
+          "expected=%p/%s edges=%zu\n",
+          static_cast<const void *>(original), describe(original).c_str(),
+          position != nullptr ? position->get_filenameString().c_str()
+                              : "<unknown>",
+          position != nullptr ? position->get_line() : 0,
+          static_cast<const void *>(originalOwner),
+          describe(originalOwner).c_str(),
+          countDirectOwnerEdges(originalOwner, original),
+          static_cast<const void *>(copy), describe(copy).c_str(),
+          static_cast<const void *>(copy->get_parent()),
+          describe(copy->get_parent()).c_str(),
+          static_cast<const void *>(copiedOwner), describe(copiedOwner).c_str(),
+          countDirectOwnerEdges(copiedOwner, copy));
+  ROSE_ABORT();
+}
+
+// Every copy belongs to the copy of its original's owner.
+void validateExactCopiedOwners(
+    std::vector<std::pair<const SgNode *, SgNode *>> pairs, SgCopyHelp &help) {
+  std::sort(pairs.begin(), pairs.end(),
+            [](const auto &left, const auto &right) {
+              return std::less<>()(left.first->get_parent(),
+                                   right.first->get_parent());
+            });
+  for (auto first = pairs.begin(); first != pairs.end();) {
+    SgNode *originalOwner = first->first->get_parent();
+    SgNode *structuralOwner = lookupCopiedNode(help, originalOwner);
+    SgNode *copiedOwner =
+        structuralOwner != nullptr
+            ? structuralOwner
+            : help.plannedExternalSemanticCopyEdge(originalOwner);
+    const DirectOwnerEdges originalEdges(originalOwner);
+    const DirectOwnerEdges copiedEdges(copiedOwner);
+    for (; first != pairs.end() && first->first->get_parent() == originalOwner;
+         ++first) {
+      const auto [original, copy] = *first;
+      if (original == copy)
+        continue;
+      const size_t edges = originalEdges.count(original);
+      const bool isLocated = isSgLocatedNode(original) != nullptr;
+      const bool isPublished =
+          !isLocated || edges == (originalOwner != nullptr ? 1 : 0);
+      // A scope projection does not copy its lexical ownership list.
+      // Independent roots can remain detached; copied children must retain
+      // their exact owner. The caller of a copy can also name nodes of another
+      // tree as the copies of nodes that the copied tree refers to.
+      const bool isDetachedRoot =
+          structuralOwner == nullptr && copy->get_parent() == nullptr;
+      const bool hasOwner = copiedOwner != nullptr && (isLocated || edges != 0);
+      if (!isPublished || (!isDetachedRoot && hasOwner &&
+                           (copy->get_parent() != copiedOwner ||
+                            copiedEdges.count(copy) != edges)))
+        failCopiedOwner(original, copy, copiedOwner);
+    }
+  }
+}
+
 void finalizeCanonicalCopyLinks(SgCopyHelp &help) {
   const auto semanticRoots = constructCopiedSignatureDependencies(help);
   validateExactCopiedNodeMap(help);
@@ -5364,40 +5443,6 @@ void finalizeCanonicalCopyLinks(SgCopyHelp &help) {
       }
     }
 
-    const SgNode *originalOwner = originalNode->get_parent();
-    SgNode *plannedOwner = help.plannedExternalSemanticCopyEdge(originalOwner);
-    SgNode *structuralOwner = lookupCopiedNode(help, originalOwner);
-    SgNode *copiedOwner =
-        structuralOwner != nullptr ? structuralOwner : plannedOwner;
-    const bool detachedRoot =
-        structuralOwner == nullptr && copyNode->get_parent() == nullptr;
-    const size_t originalEdges =
-        countDirectOwnerEdges(originalOwner, originalNode);
-    if (!detachedRoot && copiedOwner != NULL && originalEdges != 0 &&
-        (copyNode->get_parent() != copiedOwner ||
-         countDirectOwnerEdges(copiedOwner, copyNode) != originalEdges)) {
-      fprintf(stderr,
-              "REX_COPY_INVARIANT[structural-owner-map]: original=%p/%s "
-              "owner=%p/%s edges=%zu copy=%p/%s owner=%p/%s expected=%p/%s "
-              "edges=%zu\n",
-              static_cast<const void *>(originalNode),
-              originalNode->class_name().c_str(),
-              static_cast<const void *>(originalOwner),
-              originalOwner != nullptr ? originalOwner->class_name().c_str()
-                                       : "<null>",
-              originalEdges, static_cast<void *>(copyNode),
-              copyNode->class_name().c_str(),
-              static_cast<void *>(copyNode->get_parent()),
-              copyNode->get_parent() != nullptr
-                  ? copyNode->get_parent()->class_name().c_str()
-                  : "<null>",
-              static_cast<void *>(copiedOwner),
-              copiedOwner != nullptr ? copiedOwner->class_name().c_str()
-                                     : "<null>",
-              countDirectOwnerEdges(copiedOwner, copyNode));
-      ROSE_ABORT();
-    }
-
     if (const SgDeclarationStatement *originalDecl =
             isSgDeclarationStatement(originalNode)) {
       SgDeclarationStatement *copyDecl = isSgDeclarationStatement(copyNode);
@@ -5747,6 +5792,7 @@ void finalizeCanonicalCopyLinks(SgCopyHelp &help) {
     }
   }
 
+  validateExactCopiedOwners(std::move(copiedNodePairs), help);
   finalizeExactCopiedFunctionDeclarationChains(help);
   validateExactCopiedFunctionDefinitions(help);
   materializeExactCopiedNamedTypes(help);
@@ -6650,67 +6696,13 @@ void SgLocatedNode::fixupCopy_scopes(SgNode *copy, SgCopyHelp &help) const {
   // DQ (10/24/2007): New test.
   ROSE_ASSERT(copyLocatedNode->variantT() == this->variantT());
 
-  SgNode *originalParent = this->get_parent();
-  const size_t originalOwnerEdges = countDirectOwnerEdges(originalParent, this);
-  if ((originalParent == NULL && originalOwnerEdges != 0) ||
-      (originalParent != NULL && originalOwnerEdges != 1)) {
-    fprintf(stderr,
-            "REX_COPY_INVARIANT[located-node-original-owner]: original=%p "
-            "type=%s parent=%p edges=%zu is not exactly published\n",
-            static_cast<const void *>(this), this->class_name().c_str(),
-            static_cast<void *>(originalParent), originalOwnerEdges);
-    ROSE_ABORT();
-  }
-
-  SgNode *plannedParent = help.plannedExternalSemanticCopyEdge(originalParent);
-  SgNode *structuralParent = lookupCopiedNode(help, originalParent);
-  SgNode *copiedParent =
-      structuralParent != nullptr ? structuralParent : plannedParent;
-  // A scope projection does not copy its lexical ownership list. Independent
-  // roots can remain detached; copied children must retain their exact owner.
-  const bool copiedTransactionRoot = structuralParent == nullptr;
-  const bool detachedRoot =
-      copiedTransactionRoot && copyLocatedNode->get_parent() == nullptr;
-  if (!detachedRoot &&
-      (copiedParent == nullptr ||
-       copyLocatedNode->get_parent() != copiedParent ||
-       countDirectOwnerEdges(copiedParent, copyLocatedNode) != 1)) {
-    const SgDeclarationStatement *originalDeclaration =
-        isSgDeclarationStatement(const_cast<SgLocatedNode *>(this));
-    const SgClassDeclaration *originalClass = isSgClassDeclaration(
-        const_cast<SgDeclarationStatement *>(originalDeclaration));
-    const SgEnumDeclaration *originalEnum = isSgEnumDeclaration(
-        const_cast<SgDeclarationStatement *>(originalDeclaration));
-    const std::string originalName =
-        originalClass != NULL
-            ? originalClass->get_name().str()
-            : (originalEnum != NULL ? originalEnum->get_name().str()
-                                    : "<unnamed>");
-    const Sg_File_Info *originalPosition = this->get_file_info();
-    fprintf(stderr,
-            "REX_COPY_INVARIANT[located-node-copy-owner]: original=%p type=%s "
-            "name=%s at %s:%d:%d original-parent=%p copy=%p parent=%p "
-            "original-parent-type=%s copy-parent-type=%s expected=%p "
-            "transaction-root=%d edges=%zu\n",
-            static_cast<const void *>(this), this->class_name().c_str(),
-            originalName.c_str(),
-            originalPosition != NULL
-                ? originalPosition->get_filenameString().c_str()
-                : "<unknown>",
-            originalPosition != NULL ? originalPosition->get_line() : 0,
-            originalPosition != NULL ? originalPosition->get_col() : 0,
-            static_cast<void *>(originalParent),
-            static_cast<void *>(copyLocatedNode),
-            static_cast<void *>(copyLocatedNode->get_parent()),
-            originalParent != NULL ? originalParent->class_name().c_str()
-                                   : "<null>",
-            copyLocatedNode->get_parent() != NULL
-                ? copyLocatedNode->get_parent()->class_name().c_str()
-                : "<null>",
-            static_cast<void *>(copiedParent), copiedTransactionRoot ? 1 : 0,
-            countDirectOwnerEdges(copiedParent, copyLocatedNode));
-    ROSE_ABORT();
-  }
+  // Only the copy of an owner can own a copied node. The edges are compared
+  // when all copies are complete.
+  const SgNode *owner = this->get_parent();
+  if (copyLocatedNode->get_parent() != nullptr &&
+      lookupCopiedNode(help, owner) == nullptr &&
+      help.plannedExternalSemanticCopyEdge(owner) == nullptr)
+    failCopiedOwner(this, copyLocatedNode, nullptr);
 }
 
 void SgScopeStatement::fixupCopy_scopes(SgNode *copy, SgCopyHelp &help) const {
