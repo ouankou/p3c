@@ -3575,6 +3575,8 @@ static void variableHandling(
     parameter1 = parameter_plan.wrapper_parameter;
     ROSE_ASSERT(parameter1 != nullptr && parameter1->get_parent() == params);
   }
+  const std::set<const SgInitializedName *> captured_variables =
+      ASTtools::capturedVariables(body);
 
   for (ASTtools::VarSymSet_t::const_reverse_iterator i = syms.rbegin();
        i != syms.rend(); ++i) {
@@ -3658,7 +3660,8 @@ static void variableHandling(
       recordSymRemap(*i, copy->get_declaration(), args_scope, sym_remap);
       continue;
     }
-    if (Outliner::enable_classic)
+    if (Outliner::enable_classic &&
+        (!isPointerDeref || captured_variables.count(i_name) == 0))
     // classic methods use parameters directly, no unpacking is needed
     {
       // Parameter spelling is not declaration identity. Even a same-type,

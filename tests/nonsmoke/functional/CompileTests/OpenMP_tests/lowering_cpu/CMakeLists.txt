@@ -80,6 +80,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_lastprivate.cpp
     rex_omp_lowering_linear.c
     rex_omp_lowering_loop_bounds.c
+    rex_omp_lowering_local_arguments.cpp
     rex_omp_lowering_local_prototypes.c
     rex_omp_lowering_local_prototypes.cpp
     rex_omp_lowering_local_types.c

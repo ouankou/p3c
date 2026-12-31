@@ -5612,8 +5612,8 @@ static bool hasPrivateCopy(SgBasicBlock *body, SgInitializedName *variable) {
   return false;
 }
 
-// A directive in a kernel can have private copies of a mapped array. Then the
-// array itself needs a variable, too:
+// A directive in a kernel can have private copies of a mapped array, and
+// lambdas can capture it. Then the array itself needs a variable, too:
 //   int (&a_mapped)[2] = *(int (*)[2])_dev_a;
 static void declareOriginal(SgVariableSymbol *variable,
                             SgVariableSymbol *device_pointer,
@@ -5667,6 +5667,8 @@ mapKernelVariables(SgOmpClauseBodyStatement *target, MapArguments &arguments,
       entries.end());
   entries = completeMapEntries(entries, target, uses, mapper_expressions);
 
+  const std::set<const SgInitializedName *> captured_variables =
+      ASTtools::capturedVariables(body);
   // What the kernel gets for a variable
   std::map<SgVariableSymbol *, SgVariableSymbol *> captures;
   for (const ExpandedMapEntry &entry : entries) {
@@ -5688,7 +5690,8 @@ mapKernelVariables(SgOmpClauseBodyStatement *target, MapArguments &arguments,
       capture = variable;
     if (is_array && capture == variable) {
       capture = declareDevicePointer(variable, body, offload_ctx);
-      if (hasPrivateCopy(body, variable->get_declaration()))
+      if (hasPrivateCopy(body, variable->get_declaration()) ||
+          captured_variables.count(variable->get_declaration()) != 0)
         declareOriginal(variable, capture, body);
       else
         replaceByDevicePointer(variable, capture, body);
