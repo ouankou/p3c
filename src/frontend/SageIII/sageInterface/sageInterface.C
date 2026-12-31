@@ -32799,6 +32799,32 @@ static void movePrototypeScopes(SgScopeStatement *sourceBlock,
   SgFunctionParameterScope::traverseMemoryPoolNodes(visitor);
 }
 
+// A block owns the scopes of names that its statements write with template
+// arguments, as in `size<local>()`.
+static void moveDeclarationScopes(SgScopeStatement *sourceBlock,
+                                  SgScopeStatement *targetBlock) {
+  auto hasDefault = [](SgScopeStatement *block) {
+    const SgDeclarationScopeList *list =
+        block->get_auxiliary_declaration_scopes();
+    return list != nullptr &&
+           std::any_of(list->get_scopes().begin(), list->get_scopes().end(),
+                       [](const SgDeclarationScope *scope) {
+                         return scope->get_is_default_nonreal_scope();
+                       });
+  };
+  while (SgDeclarationScopeList *list =
+             sourceBlock->get_auxiliary_declaration_scopes()) {
+    ROSE_ASSERT(!list->get_scopes().empty());
+    SgDeclarationScope *scope = list->get_scopes().front();
+    SageBuilder::detachDeclarationScope(sourceBlock, scope);
+    if (scope->get_semantic_outer_scope() == sourceBlock)
+      scope->set_semantic_outer_scope(targetBlock);
+    if (scope->get_is_default_nonreal_scope() && hasDefault(targetBlock))
+      scope->set_is_default_nonreal_scope(false);
+    SageBuilder::attachSemanticDeclarationScope(targetBlock, scope);
+  }
+}
+
 // different handling for scopes with declarations only
 template <class T1, class T2>
 void moveDeclarationsBetweenScopes(T1 *sourceBlock, T2 *targetBlock) {
@@ -32835,6 +32861,7 @@ void moveDeclarationsBetweenScopes(T1 *sourceBlock, T2 *targetBlock) {
     moveClosureScopes(sourceBlock, targetBlock, *i);
   } // end for
   movePrototypeScopes(sourceBlock, targetBlock);
+  moveDeclarationScopes(sourceBlock, targetBlock);
 
   // Remove the statements in the sourceBlock
   srcStmts.clear();
@@ -32891,6 +32918,7 @@ void moveStatementsBetweenScopes(T1 *sourceBlock, T2 *targetBlock) {
     moveClosureScopes(sourceBlock, targetBlock, *i);
   } // end for
   movePrototypeScopes(sourceBlock, targetBlock);
+  moveDeclarationScopes(sourceBlock, targetBlock);
 
   // Remove the statements in the sourceBlock
   srcStmts.clear();
