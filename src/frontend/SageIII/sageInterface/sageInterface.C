@@ -34907,7 +34907,13 @@ void SageInterface::moveVariableDeclaration(SgVariableDeclaration *decl,
         names.front()->get_type());
   }
 
-  SageInterface::removeStatement(decl);
+  if (auto *range = isSgRangeBasedForStatement(decl->get_parent())) {
+    ROSE_ASSERT(range->get_iterator_declaration() == decl);
+    range->set_iterator_declaration(nullptr);
+    decl->set_parent(nullptr);
+  } else {
+    SageInterface::removeStatement(decl);
+  }
   ROSE_ASSERT(decl->get_parent() == nullptr);
   transfer.apply();
 

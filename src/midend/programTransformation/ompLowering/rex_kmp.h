@@ -396,6 +396,45 @@ Index rex_omp_element(const Index &first, unsigned long long number,
       first, number * step);
 }
 
+#if __cplusplus >= 201103L
+/* The iterators of a range-based loop in a template: its members if it has
+   both, else the functions of its namespace */
+template <typename Range>
+auto rex_omp_find_begin(Range &range, int)
+    -> decltype((void)range.end(), range.begin()) {
+  return range.begin();
+}
+template <typename Range>
+auto rex_omp_find_begin(Range &range, long) -> decltype(begin(range)) {
+  return begin(range);
+}
+template <typename Range>
+auto rex_omp_find_end(Range &range, int)
+    -> decltype((void)range.begin(), range.end()) {
+  return range.end();
+}
+template <typename Range>
+auto rex_omp_find_end(Range &range, long) -> decltype(end(range)) {
+  return end(range);
+}
+template <typename Range>
+auto rex_omp_begin(Range &range) -> decltype(rex_omp_find_begin(range, 0)) {
+  return rex_omp_find_begin(range, 0);
+}
+template <typename Range>
+auto rex_omp_end(Range &range) -> decltype(rex_omp_find_end(range, 0)) {
+  return rex_omp_find_end(range, 0);
+}
+template <typename Element, decltype(sizeof(0)) Size>
+Element *rex_omp_begin(Element (&range)[Size]) {
+  return range;
+}
+template <typename Element, decltype(sizeof(0)) Size>
+Element *rex_omp_end(Element (&range)[Size]) {
+  return range + Size;
+}
+#endif
+
 /* Submit a task whose capture was allocated with new. */
 template <typename Capture>
 void rex_omp_task_owned(void (*fn)(void *), Capture *capture, bool if_clause,

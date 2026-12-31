@@ -57,6 +57,11 @@ void numberPointerLoops(SgOmpBodyStatement *directive,
 //! a directive inside it.
 bool hasAssociatedLoops(const SgNode *directive);
 
+size_t countAssociatedLoops(SgOmpBodyStatement *directive);
+
+//! Writes the range-based loops of the directives as loops over iterators.
+void replaceRangeLoops(SgSourceFile *);
+
 //! Rewrites the loops of the tile directives, and those of the unroll
 //! directives that are inside a directive which needs their loop.
 void transformAssociatedLoops(SgSourceFile *);
