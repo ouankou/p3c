@@ -241,40 +241,8 @@ void rebindTransformedVariableReference(SgVarRefExp *reference,
       break;
     }
   }
-  for (SgMacroExpansionExp *macro : invalidated_macro_surfaces) {
-    SgExpression *expanded = macro->get_expanded_expression_checked();
-    SgNode *macro_owner = macro->get_parent();
-    size_t exact_edges = 0;
-    for (SgNode *edge : macro->get_traversalSuccessorContainer()) {
-      if (edge == expanded) {
-        ++exact_edges;
-      }
-    }
-    if (macro_owner == nullptr || expanded->get_parent() != macro ||
-        exact_edges != 1) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[variable-reference-rebind]: "
-              "contract=%s macro=%p owner=%p expanded=%p edges=%zu has no "
-              "exact source-surface retirement transaction\n",
-              contract, static_cast<void *>(macro),
-              static_cast<void *>(macro_owner), static_cast<void *>(expanded),
-              exact_edges);
-      ROSE_ABORT();
-    }
-    macro->set_expanded_expression(nullptr);
-    SageInterface::replaceExpression(macro, expanded, true);
-    if (macro->get_parent() != nullptr ||
-        expanded->get_parent() != macro_owner) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[variable-reference-rebind]: "
-              "contract=%s macro=%p was not retired in favor of semantic "
-              "expression=%p under owner=%p\n",
-              contract, static_cast<void *>(macro),
-              static_cast<void *>(expanded), static_cast<void *>(macro_owner));
-      ROSE_ABORT();
-    }
-    SageInterface::discardAST(macro);
-  }
+  for (SgMacroExpansionExp *macro : invalidated_macro_surfaces)
+    SageInterface::expandMacro(macro);
 
   if (SgExpression *source = reference->get_originalExpressionTree()) {
     size_t exact_edges = 0;
