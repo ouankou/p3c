@@ -1,6 +1,9 @@
 // The bodies of lambdas get some of their statements from other files.
 #include <cstdio>
 
+static const int limit = 4;
+static int total = 0;
+
 template <typename F> static int call(F function, int argument) {
   return function(argument);
 }
@@ -27,13 +30,57 @@ struct Counter {
   }
 };
 
+// The initializers of a variable, a member and a parameter
+static auto global = [] {
+#include "sum.inc"
+};
+
+struct Holder {
+  void (*member)() = [] {
+#include "sum.inc"
+  };
+};
+
+static int parameter(int value = [] {
+#include "sum.inc"
+  return total;
+}()) {
+  return value;
+}
+
 int main() {
   const int counted = Counter().run(3);
 
+  auto local = [&](int start) {
+#include "sum.inc"
+    return start + total;
+  };
+  const int first = local(3);
+  void (*several[])() = {[] {
+#include "sum.inc"
+                         },
+                         [] {
+                           total += 100;
+#include "sum.inc"
+                         }};
+  for (auto *function : several)
+    function();
+  global();
+  Holder().member();
+  const int second = parameter();
+
   // A lambda in the other file
-  int total = 0;
 #include "call.inc"
 
-  std::printf("%d %d\n", counted, total);
-  return counted == 7 && total == 10 ? 0 : 1;
+  // A block that is an expression
+  int block = ({
+#include "sum.inc"
+    total;
+  });
+
+  std::printf("%d %d %d %d %d\n", counted, first, second, total, block);
+  return counted == 7 && first == 9 && second == 136 && total == 152 &&
+                 block == 152
+             ? 0
+             : 1;
 }
