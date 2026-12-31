@@ -790,6 +790,22 @@ OpenMPDirective::buildDeclareVariant(const OpenMPClauses &clauses) const {
   return withClauses(directive, tree(), clauses);
 }
 
+// The statement behind the directive belongs to it only if a variant has a
+// region:
+//   #pragma omp metadirective when(user = {condition(n > 5)} : barrier)
+SgStatement *
+OpenMPDirective::buildMetadirective(const OpenMPClauses &clauses) const {
+  auto *directive =
+      isSgOmpMetadirectiveStatement(buildWithBody(tree(), clauses, nullptr));
+  if (kind() == ROUP_OMP_DIRECTIVE_KIND_BEGIN_METADIRECTIVE ||
+      OmpSupport::hasRegion(directive)) {
+    SgStatement *body = takeBody(pragma());
+    directive->set_body(body);
+    body->set_parent(directive);
+  }
+  return directive;
+}
+
 SgStatement *OpenMPDirective::convert() const {
   const OpenMPClauses clauses = this->clauses();
   SgStatement *statement = nullptr;
@@ -797,6 +813,9 @@ SgStatement *OpenMPDirective::convert() const {
     statement = buildDeclareSimd(clauses);
   else if (kind() == ROUP_OMP_DIRECTIVE_KIND_DECLARE_VARIANT)
     statement = buildDeclareVariant(clauses);
+  else if (kind() == ROUP_OMP_DIRECTIVE_KIND_METADIRECTIVE ||
+           kind() == ROUP_OMP_DIRECTIVE_KIND_BEGIN_METADIRECTIVE)
+    statement = buildMetadirective(clauses);
   else
     statement = buildWithoutBody(tree(), clauses);
   if (statement == nullptr)

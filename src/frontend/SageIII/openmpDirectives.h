@@ -33,6 +33,7 @@ private:
   OpenMPClauses clauses() const;
   SgStatement *buildDeclareSimd(const OpenMPClauses &clauses) const;
   SgStatement *buildDeclareVariant(const OpenMPClauses &clauses) const;
+  SgStatement *buildMetadirective(const OpenMPClauses &clauses) const;
 
   ParsedDirective parsed_;
   // Null for most directives

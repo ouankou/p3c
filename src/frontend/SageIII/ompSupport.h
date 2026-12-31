@@ -25,8 +25,10 @@
 #include <vector>
 class SgExpression;
 class SgNode;
+class SgOmpBodyStatement;
 class SgOmpClause;
 class SgOmpClauseList;
+class SgOmpMetadirectiveStatement;
 class SgStatement;
 class SgInitializedName;
 class SgOmpTaskStatement;
@@ -285,6 +287,14 @@ void addGeneratedOmpClause(SgStatement *node, SgOmpClause *clause);
 //! Remove a clause for good. The other clauses of a combined directive move up.
 void removeOmpClause(SgStatement *node, SgOmpClause *clause);
 SgOmpClauseList *getOmpClauseList(SgStatement *node);
+//! The variant that a clause of a metadirective has, or null.
+SgStatement *getVariant(SgOmpClause *clause);
+//! The part of a variant that the statement behind the metadirective belongs
+//! to, or null if the variant has no region.
+SgOmpBodyStatement *findRegionOwner(SgStatement *variant);
+//! Whether a variant of a metadirective has a region. Otherwise the statement
+//! behind the metadirective doesn't belong to it.
+bool hasRegion(SgOmpMetadirectiveStatement *directive);
 void initializeTaskDataEnvironment(
     SgOmpTaskStatement *task, SgOmpClauseBodyStatement *source_context,
     const std::vector<SgInitializedName *> &generated_firstprivate,
