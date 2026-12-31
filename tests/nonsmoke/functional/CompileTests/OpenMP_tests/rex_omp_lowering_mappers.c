@@ -1,6 +1,14 @@
 // Which mapper a kernel uses, and what it does with the map type of the clause
 #include <stdio.h>
 
+struct Vector {
+  int size;
+  int *data;
+};
+
+#pragma omp declare mapper(part : struct Vector v) map(to : v.size, v.data)    \
+    map(tofrom : v.data[0 : 3])
+
 static int errors = 0;
 
 static void check(const char *what, int value, int expected) {
@@ -8,6 +16,27 @@ static void check(const char *what, int value, int expected) {
     printf("%s: expected %d, have %d\n", what, expected, value);
     ++errors;
   }
+}
+
+// The branches of an if statement don't see each other's declarations.
+static void branches(int n) {
+  int data[3] = {1, 2, 3};
+  struct Vector v = {3, data};
+  if (n == 0) {
+#pragma omp declare mapper(part : struct Vector v) map(to : v.size, v.data)    \
+    map(to : v.data[0 : 3])
+#pragma omp target map(mapper(part), tofrom : v)
+    v.data[0] += 10;
+  } else if (n == 1) {
+#pragma omp target map(mapper(part), tofrom : v)
+    v.data[1] += 10;
+  } else {
+#pragma omp target map(mapper(part), tofrom : v)
+    v.data[2] += 10;
+  }
+  check("first element", data[0], 1);
+  check("second element", data[1], n == 1 ? 12 : 2);
+  check("third element", data[2], n == 2 ? 13 : 3);
 }
 
 struct Buffers {
@@ -91,6 +120,8 @@ static void data_regions(void) {
 }
 
 int main(void) {
+  for (int n = 0; n < 3; ++n)
+    branches(n);
   copies();
   data_regions();
   return errors != 0;
