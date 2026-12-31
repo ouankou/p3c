@@ -417,6 +417,7 @@ add_rex_openmp_semantic_negative(
 set(_rex_openmp_semantic_positive_sources
   rex_openmp_allocate_semantic_positive.c
   rex_openmp_atomic_semantic_positive.c
+  rex_openmp_begin_metadirective.c
   rex_openmp_critical_semantic_positive.c
   rex_openmp_nested_variant_cache.c
   rex_openmp_orphaned_copyprivate_automatic_local.c
@@ -464,9 +465,10 @@ foreach(_source IN LISTS _rex_openmp_semantic_positive_sources)
 endforeach()
 
 # Builds a program and the source that p3c writes for it, and compares what they
-# print. The mode chooses the flags: `ast`, `json` for a round trip through AST
-# JSON, `serial` for a build without OpenMP, `strict` for standard C and `tokens`
-# for output that copies the unchanged text.
+# print. p3c has to read the written source as well. The mode chooses the flags:
+# `ast`, `json` for a round trip through AST JSON, `tokens` for output that
+# copies unchanged text, `serial` for a build without OpenMP and `strict` for
+# standard C. `serial_json` and `serial_tokens` are both.
 function(add_rex_omp_program_roundtrip_test source mode)
   string(MAKE_C_IDENTIFIER "${source}" _name)
   set(_directory ${_omp_test_output_dir}/program_${_name}_${mode})
@@ -477,7 +479,7 @@ function(add_rex_omp_program_roundtrip_test source mode)
     set(_flags ${ROSE_CXX_FLAGS} -std=c++17)
     set(_compiler ${ROSE_LLVM_CLANG_CXX_DRIVER} -std=c++17)
   endif()
-  if(NOT mode STREQUAL "serial")
+  if(NOT mode MATCHES "serial")
     list(APPEND _compiler -fopenmp)
   endif()
   if(mode STREQUAL "strict")
@@ -486,7 +488,7 @@ function(add_rex_omp_program_roundtrip_test source mode)
   if(mode MATCHES "tokens")
     list(APPEND _flags -rose:unparse_tokens)
   endif()
-  if(mode STREQUAL "json")
+  if(mode MATCHES "json")
     list(APPEND _flags -rex:ast-json-checkpoint=all
       -rex:ast-json-dir=${_directory}/json)
   endif()
@@ -495,7 +497,7 @@ function(add_rex_omp_program_roundtrip_test source mode)
     NAME OMPTEST_${_name}_program_${mode}
     WORKING_DIRECTORY ${_directory}
     COMMAND ${BASH_EXECUTABLE} -c
-      "set -e; source=\"$1\"; shift; \"$@\" -rose:skipfinalCompileStep -rose:output written_${source} -c \"$source\"; ${_compiler} -w \"$source\" -o expected; ${_compiler} -w written_${source} -o actual; ./expected > expected.txt; ./actual > actual.txt; cmp expected.txt actual.txt"
+      "set -e; source=\"$1\"; shift; \"$@\" -rose:skipfinalCompileStep -rose:output written_${source} -c \"$source\"; ${_compiler} -w \"$source\" -o expected; ${_compiler} -w written_${source} -o actual; ./expected > expected.txt; ./actual > actual.txt; cmp expected.txt actual.txt; \"$@\" -rose:skipfinalCompileStep -rose:skip_unparse -c written_${source}"
       dummy ${CMAKE_CURRENT_SOURCE_DIR}/${source}
       $<TARGET_FILE:parseOmp> ${_flags})
   set_tests_properties(OMPTEST_${_name}_program_${mode} PROPERTIES
@@ -513,6 +515,10 @@ add_rex_omp_program_roundtrip_test(rex_omp_lowering_directives_in_loops.cpp toke
 add_rex_omp_program_roundtrip_test(rex_omp_lowering_try_blocks.cpp tokens)
 add_rex_omp_program_roundtrip_test(rex_omp_lowering_tokens.c tokens)
 add_rex_omp_program_roundtrip_test(rex_omp_lowering_tokens.cpp tokens)
+# Clang doesn't know these directives.
+add_rex_omp_program_roundtrip_test(rex_openmp_begin_metadirective.c serial)
+add_rex_omp_program_roundtrip_test(rex_openmp_begin_metadirective.c serial_json)
+add_rex_omp_program_roundtrip_test(rex_openmp_begin_metadirective.c serial_tokens)
 
 set(_rex_openmp_mapper_mangled_identity_input
   ${CMAKE_CURRENT_SOURCE_DIR}/rex_openmp_mapper_mangled_identity.c)

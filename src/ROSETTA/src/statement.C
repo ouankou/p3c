@@ -3520,13 +3520,6 @@ void Grammar::setUpStatements() {
       "SgExpressionPtrList", "variables", "", NO_CONSTRUCTOR_PARAMETER,
       BUILD_LIST_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE);
 
-  // Preserve the grammar distinction between `metadirective` and
-  // `begin metadirective` as typed source-form provenance.  The body shape is
-  // not sufficient to reconstruct which spelling the frontend parsed.
-  OmpMetadirectiveStatement.setDataPrototype(
-      "bool", "source_form_is_begin", "= false", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
   // Directives with a statement/ structured body
   OmpBodyStatement.setDataPrototype(
       "SgStatement*", "body", "= NULL", CONSTRUCTOR_PARAMETER,
