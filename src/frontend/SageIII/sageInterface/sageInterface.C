@@ -12341,6 +12341,14 @@ void SageInterface::moveCommentsToNewStatement(
   }
 }
 
+// It only carries directives that were generated together with it.
+static bool isPreprocessingAnchor(const SgStatement *statement) {
+  auto *empty = isSgEmptyDeclaration(statement);
+  return empty != nullptr &&
+         empty->get_lexical_role() ==
+             SgEmptyDeclaration::e_empty_declaration_preprocessing_anchor;
+}
+
 //! Remove a statement: TODO consider side effects for symbol tables
 // This function is a helper function for SageInterface::removeStatement() to
 // handle preprocessing info. It should find a suitable destination statement to
@@ -12416,7 +12424,8 @@ SgStatement *SageInterface::findSurroundingStatementFromSameFile(
       // Stay in the current scope when finding the previous statement.
       surroundingStatement = getPreviousStatement(surroundingStatement, false);
 
-      if (surroundingStatement == NULL) {
+      if (surroundingStatement == NULL ||
+          isPreprocessingAnchor(surroundingStatement)) {
         surroundingStatement_fileId = Sg_File_Info::BAD_FILE_ID;
       } else {
         surroundingStatement_fileId =
