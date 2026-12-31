@@ -980,8 +980,12 @@ ClangToSageTranslator::requireCanonicalTemplateParameterSourceIdentity(
   auto mapped = p_decl_translation_map.find(parameter);
   if (mapped != p_decl_translation_map.end()) {
     auto *surface = isSgTemplateParameter(mapped->second);
+    // The type of a value parameter can be another parameter.
     auto *type =
-        surface != nullptr ? isSgTemplateType(surface->get_type()) : nullptr;
+        surface != nullptr && surface->get_parameterType() !=
+                                  SgTemplateParameter::nontype_parameter
+            ? isSgTemplateType(surface->get_type())
+            : nullptr;
     if (type != nullptr && type->get_canonical_source_identity().has_value()) {
       ROSE_ASSERT(type->get_template_parameter() == surface);
       return *type->get_canonical_source_identity();
@@ -13256,9 +13260,9 @@ ClangToSageTranslator::translateDetachedTemplateParameterList(
   } exact_template_parameter_name_guard{p_exact_template_parameter_stack,
                                         has_exact_parameter_names};
 
-  p_template_parameter_surface_stack.push_back({param_list, sg_params.get(),
-                                                nullptr, semantic_parameters,
-                                                construction_scope});
+  p_template_parameter_surface_stack.push_back(
+      {param_list, sg_params.get(), nullptr, semantic_parameters,
+       construction_scope, semantic_scope});
   struct TemplateParameterSurfaceGuard {
     std::vector<TemplateParameterSurfaceFrame> &stack;
     const clang::TemplateParameterList *clang_parameters;
@@ -22906,6 +22910,17 @@ SgTemplateParameter *ClangToSageTranslator::translateTemplateParameterImpl(
         default_semantic_scope = variables.front()->get_scope();
       } else if (owning_template != nullptr) {
         default_semantic_scope = owning_template->get_scope();
+        // A template template parameter gets its scope from the declaration
+        // that it belongs to, which can still be missing.
+        const auto frame =
+            std::find_if(p_template_parameter_surface_stack.rbegin(),
+                         p_template_parameter_surface_stack.rend(),
+                         [](const TemplateParameterSurfaceFrame &surface) {
+                           return surface.pending_scope != nullptr;
+                         });
+        if (default_semantic_scope == nullptr &&
+            frame != p_template_parameter_surface_stack.rend())
+          default_semantic_scope = frame->pending_scope;
       }
       if (default_semantic_scope == nullptr) {
         fprintf(stderr,
