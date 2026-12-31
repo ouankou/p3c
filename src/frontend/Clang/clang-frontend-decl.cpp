@@ -33,6 +33,7 @@
 
 #include <clang/Basic/OperatorKinds.h>
 
+#include <clang/Sema/Lookup.h>
 #include <clang/Sema/ParsedTemplate.h>
 #include <clang/Sema/Sema.h>
 
@@ -52646,7 +52647,8 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::BaseUsingDecl *using_decl,
   // Clang drops every UsingShadowDecl when declarations in the derived class
   // completely hide the nominated base declaration.  The source-level
   // UsingDecl still has an exact target: look it up in the explicitly written
-  // qualifier instead of inventing a target from the derived scope.
+  // qualifier, which can inherit it, instead of inventing a target from the
+  // derived scope.
   if (!resolved && using_decl->shadow_size() == 0) {
     if (nominated_context == nullptr) {
       fprintf(stderr,
@@ -52658,8 +52660,12 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::BaseUsingDecl *using_decl,
       ROSE_ABORT();
     }
 
-    clang::DeclContext::lookup_result lookup =
-        nominated_context->lookup(using_decl->getDeclName());
+    clang::Sema &sema = p_compiler_instance->getSema();
+    clang::LookupResult lookup(sema, using_decl->getDeclName(),
+                               using_decl->getLocation(),
+                               clang::Sema::LookupOrdinaryName);
+    lookup.suppressDiagnostics();
+    sema.LookupQualifiedName(lookup, nominated_context);
     for (clang::NamedDecl *target : lookup) {
       if (try_using_target(target)) {
         break;
