@@ -2360,7 +2360,9 @@ public:
                     : "<null>");
         ROSE_ABORT();
       }
-      if (existing == help_.get_copiedNodeMap().end()) {
+      if (existingCopy == NULL) {
+        // The type was shared while its base had no copy.
+        help_.eraseCopiedNodePair(source);
         help_.insertCopiedNodePair(source, canonicalWrapper);
       }
       if (!replacements_.emplace(source, canonicalWrapper).second) {
