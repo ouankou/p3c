@@ -1389,6 +1389,8 @@ static void useConstantValues(SgSourceFile *file) {
 }
 
 void analyze_omp(SgSourceFile *file) {
+  // One search for references to everything that the passes replace
+  SageInterface::DeletionBatch replaced;
   clearImplicitTargetMapVariables();
 
   // Transform omp metadirective to multiple variants.
