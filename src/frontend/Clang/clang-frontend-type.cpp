@@ -6683,30 +6683,33 @@ bool ClangToSageTranslator::VisitFunctionNoProtoType(
 
 bool ClangToSageTranslator::VisitFunctionProtoType(
     clang::FunctionProtoType *function_proto_type, SgNode **node) {
-  auto param_type_list = std::make_unique<SgFunctionParameterTypeList>();
-  for (unsigned i = 0; i < function_proto_type->getNumParams(); i++) {
-    clang::QualType clang_param_type =
-        p_compiler_instance->getASTContext().getCanonicalParamType(
-            function_proto_type->getParamType(i));
-    const clang::PackExpansionType *pack_expansion =
-        clang_param_type->getAs<clang::PackExpansionType>();
+  // The types can contain functions that share a type with this one. Those are
+  // finished before this one owns the type.
+  std::vector<std::pair<SgType *, bool>> parameters;
+  for (const clang::QualType declared : function_proto_type->param_types()) {
+    const clang::QualType parameter =
+        p_compiler_instance->getASTContext().getCanonicalParamType(declared);
     // Clang can't drop the qualifiers of a dependent decltype.
-    SgType *param_type = SageBuilder::functionParameterTypeFromDeclaredType(
-        buildTypeFromQualifiedType(clang_param_type));
+    parameters.emplace_back(SageBuilder::functionParameterTypeFromDeclaredType(
+                                buildTypeFromQualifiedType(parameter)),
+                            parameter->getAs<clang::PackExpansionType>() !=
+                                nullptr);
+  }
+  SgType *ret_type = buildTypeFromQualifiedType(
+      function_proto_type->getReturnType().getCanonicalType());
 
-    param_type_list->append_argument(param_type);
+  auto param_type_list = std::make_unique<SgFunctionParameterTypeList>();
+  for (const auto &[type, is_pack_expansion] : parameters) {
+    param_type_list->append_argument(type);
     SgFunctionTypeArgument *argument_position =
         param_type_list->get_argument_qualification_use_sites().back();
     ASSERT_not_null(argument_position);
-    argument_position->set_is_pack_expansion(pack_expansion != nullptr);
+    argument_position->set_is_pack_expansion(is_pack_expansion);
   }
 
   if (function_proto_type->isVariadic()) {
     param_type_list->append_argument(SgTypeEllipse::createType());
   }
-
-  SgType *ret_type = buildTypeFromQualifiedType(
-      function_proto_type->getReturnType().getCanonicalType());
 
   SgFunctionType *func_type = buildFunctionTypeForClangProto(
       ret_type, std::move(param_type_list), function_proto_type);
