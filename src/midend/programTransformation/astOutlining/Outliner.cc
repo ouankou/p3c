@@ -152,6 +152,7 @@ Outliner::Result Outliner::outline(SgStatement *s,
                                    const std::string &func_name) {
   // cout<<"Debug Outliner::outline() input statement is:"<<s<<endl;
   ROSE_ASSERT(s != NULL);
+  removeConditionals({s});
   std::vector<PreprocessingInfo> original_directives;
   if (useNewFile) {
     SgSourceFile *source_file = SageInterface::getEnclosingSourceFile(s);

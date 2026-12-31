@@ -24,9 +24,8 @@ typedef std::map<const SgVariableSymbol *, SgVariableSymbol *>
 //! The top level interface to translate OpenMP directives
 void lower_omp(SgSourceFile *);
 
-//! Removes the preprocessor conditionals that have lines in OpenMP regions, and
-//! their inactive code.
-void removeConditionalsOfRegions(SgSourceFile *);
+//! Makes the OpenMP regions independent of the preprocessor.
+void separateFromPreprocessor(SgSourceFile *);
 
 //! Gives the loops of the directives the tests of canonical loops.
 void normalizeAssociatedLoops(SgSourceFile *);

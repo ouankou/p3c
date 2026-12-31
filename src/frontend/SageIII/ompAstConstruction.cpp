@@ -256,7 +256,7 @@ void processOpenMP(SgSourceFile *&file) {
   const SgNode::SourceStateTransformation transformation;
   analyze_omp(file);
   if (!file->get_openmp_analyzing()) {
-    removeConditionalsOfRegions(file);
+    separateFromPreprocessor(file);
     lower_omp(file);
     roundTrip(file, Rose::AstJson::Checkpoint::PostOmpLowering);
   }
