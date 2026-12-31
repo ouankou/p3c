@@ -1278,7 +1278,8 @@ set(_simply_loaded_file_flags
   -rose:outline:output_path .)
 foreach(_source IN ITEMS
     rex_outliner_separate_statics.c
-    rex_outliner_separate_statics.cpp)
+    rex_outliner_separate_statics.cpp
+    rex_outliner_separate_templates.cpp)
   set(_compiler ${CMAKE_CXX_COMPILER})
   if(_source MATCHES "\\.c$")
     set(_compiler ${CMAKE_C_COMPILER})

@@ -83,8 +83,7 @@ int main(int argc, char **argv) {
   auto *outlined = Outliner::generateFunction(
       target, "rex_source_constructed_before_copy", captures, captures,
       restoration, nullptr, scope, typePlan, parameterBindings);
-  SgFunctionDeclaration *sourceCall = nullptr;
-  Outliner::insert(outlined, scope, target, sourceCall);
+  auto *sourceCall = Outliner::insert(outlined, scope, target);
   ROSE_ASSERT(sourceCall != nullptr && sourceCall->get_scope() == scope &&
               sourceCall->get_parent() == scope &&
               sourceCall == outlined->get_firstNondefiningDeclaration() &&

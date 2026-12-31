@@ -1082,9 +1082,8 @@ Outliner::Result Outliner::outlineBlock(SgBasicBlock *s,
               func->get_definition());
 
   //-----------Step 3. Insert the outlined function -------------
-  SgFunctionDeclaration *source_call_declaration = NULL;
-  DeferredTransformation headerFileTransformation = insert(
-      func, outlining_scope, s, source_call_declaration); // Outliner::insert()
+  SgFunctionDeclaration *source_call_declaration =
+      Outliner::insert(func, outlining_scope, s);
   assertFunctionSymbolPresent(outlining_scope, func);
 
   // Some comments and #include directives may be attached after the global
@@ -1285,7 +1284,7 @@ Outliner::Result Outliner::outlineBlock(SgBasicBlock *s,
   ROSE_ASSERT(func->get_definition()->get_body()->get_parent() ==
               func->get_definition());
 
-  return Result(func, func_call, headerFileTransformation);
+  return Result(func, func_call);
 }
 
 /**
