@@ -73,6 +73,24 @@ SgValueExp *buildConstantArrayBound(const clang::ConstantArrayType *type) {
   return extent;
 }
 
+// Records which template template parameter the name means. Each template
+// header has its own declaration of a parameter, so only the depth and the
+// position tell that two names are the same.
+void identifyTemplateParameter(SgNonrealType *name,
+                               const clang::Decl *declaration) {
+  const auto *parameter =
+      llvm::dyn_cast_or_null<clang::TemplateTemplateParmDecl>(declaration);
+  if (parameter == nullptr)
+    return;
+  auto *name_declaration = isSgNonrealDecl(name->get_declaration());
+  ASSERT_not_null(name_declaration);
+  name_declaration->set_is_template_param(true);
+  name_declaration->set_template_parameter_depth(
+      templateParameterDepth(parameter));
+  name_declaration->set_template_parameter_position(
+      static_cast<int>(parameter->getIndex()));
+}
+
 SgTemplateType *buildUnexpandedTemplateParameterUse(SgTemplateType *parameter) {
   ASSERT_not_null(parameter);
   ROSE_ASSERT(parameter->get_packed());
@@ -3922,6 +3940,7 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
     if (has_template_keyword) {
       nrdecl->set_has_template_keyword(true);
     }
+    identifyTemplateParameter(nrtype, template_decl);
     if ((template_identity != nullptr || !effective_qualifier) &&
         nrdecl->get_templateDeclaration() != template_identity) {
       fprintf(stderr,
@@ -6586,9 +6605,10 @@ bool ClangToSageTranslator::VisitDeducedTemplateSpecializationType(
   SgScopeStatement *base_scope = SageBuilder::topScopeStack();
   ASSERT_not_null(base_scope);
 
+  clang::TemplateDecl *template_decl = resolveTemplateNameDeclaration(tname);
   SgDeclarationStatement *template_identity =
-      resolveNonrealTemplateDeclarationTarget(
-          resolveTemplateNameDeclaration(tname), "undeduced-template-type");
+      resolveNonrealTemplateDeclarationTarget(template_decl,
+                                              "undeduced-template-type");
 
   clang::NestedNameSpecifier qualifier = std::nullopt;
   if (const clang::QualifiedTemplateName *qtn =
@@ -6603,8 +6623,10 @@ bool ClangToSageTranslator::VisitDeducedTemplateSpecializationType(
     *node = buildSemanticNonrealTypeFromNestedNameSpecifier(
         qualifier, base_scope, SgName(base_name), nullptr, template_identity);
   } else {
-    *node = SageBuilder::buildSemanticNonrealType(SgName(base_name), base_scope,
-                                                  nullptr, template_identity);
+    auto *type = SageBuilder::buildSemanticNonrealType(
+        SgName(base_name), base_scope, nullptr, template_identity);
+    identifyTemplateParameter(type, template_decl);
+    *node = type;
   }
 
   *node = requireExactType(isSgType(*node), "undeduced-template-type",
@@ -9789,14 +9811,7 @@ ClangToSageTranslator::buildNonrealTypeForNestedNameSpecifierType(
     if (has_template_keyword) {
       nrdecl->set_has_template_keyword(true);
     }
-    if (template_parameter_surface != nullptr) {
-      nrdecl->set_is_template_param(true);
-      nrdecl->set_template_parameter_depth(templateParameterDepth(
-          llvm::cast<clang::TemplateTemplateParmDecl>(template_decl)));
-      nrdecl->set_template_parameter_position(static_cast<int>(
-          llvm::cast<clang::TemplateTemplateParmDecl>(template_decl)
-              ->getIndex()));
-    }
+    identifyTemplateParameter(nrtype, template_decl);
     if (!tst->isDependentType()) {
       nrdecl->set_suppress_typename(true);
     }
@@ -11301,9 +11316,11 @@ bool ClangToSageTranslator::VisitTemplateSpecializationType(
     // as-written. Synthesizing declaration-context qualifiers here loses
     // dependent template arguments (e.g., `Outer<T>::Inner<U>` becoming
     // `Outer::Inner<U>`), which breaks correctness.
-    *node = SageBuilder::buildSemanticNonrealType(SgName(base_name), base_scope,
-                                                  &tpl_args, template_identity,
-                                                  aliased_type);
+    auto *type = SageBuilder::buildSemanticNonrealType(
+        SgName(base_name), base_scope, &tpl_args, template_identity,
+        aliased_type);
+    identifyTemplateParameter(type, semantic_template_decl);
+    *node = type;
     return VisitType(template_specialization_type, node);
   }
 

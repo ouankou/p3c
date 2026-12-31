@@ -36495,7 +36495,8 @@ bool SageInterface::cxxSourceTypeMatchesSemanticType(const SgType *source,
                                   ? isSgNonrealDecl(nonreal->get_declaration())
                                   : nullptr;
     if (declaration == nullptr || !declaration->get_is_template_param() ||
-        !declaration->get_tpl_args().empty())
+        declaration->get_nonreal_template_role() ==
+            SgNonrealDecl::e_nonreal_template_id)
       return type;
     auto *scope = isSgDeclarationScope(declaration->get_parent());
     ASSERT_not_null(scope);
