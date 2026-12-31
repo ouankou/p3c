@@ -74,7 +74,13 @@ requireExactStatementOutputOwnership(Unparser *unparser, SgStatement *statement,
                     closure_declaration->get_definition() == closure);
         unparser->requireExactStatementChild(statement->get_parent(), statement,
                                              contract);
-        return StatementOutputOwnership::lambdaBody;
+        // An `#include` in the body brings statements of another file.
+        return statement->get_file_info()->get_physical_file_id() ==
+                       definition->get_body()
+                           ->get_file_info()
+                           ->get_physical_file_id()
+                   ? StatementOutputOwnership::lambdaBody
+                   : StatementOutputOwnership::lexical;
       }
       SgBasicBlock *body = definition->get_body();
       const Sg_File_Info *bodyStart =

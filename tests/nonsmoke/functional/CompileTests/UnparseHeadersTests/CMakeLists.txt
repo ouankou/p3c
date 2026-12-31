@@ -155,6 +155,28 @@ foreach(_mode ast tokens headers header_tokens)
     PROPERTIES LABELS "UNPARSEHEADERTEST;rex;UNPARSER;headers")
 endforeach()
 
+# Statements that a lambda includes are in the output only by their #include.
+set(_rex_lambda_includes ${CMAKE_CURRENT_SOURCE_DIR}/rex_lambda_includes)
+set(_flags_ast)
+set(_flags_tokens -rose:unparse_tokens)
+set(_flags_headers -rose:unparseHeaderFiles
+  -rose:applicationRootDirectory ${_rex_lambda_includes})
+set(_flags_json -rex:ast-json-checkpoint=all -rex:ast-json-dir=json)
+foreach(_mode ast tokens headers json)
+  add_test(
+    NAME unparse_headers_rex_lambda_includes_${_mode}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    COMMAND ${BASH_EXECUTABLE} -c
+      "set -e; rm -rf lambda_${_mode}; mkdir lambda_${_mode}; \
+       cd lambda_${_mode}; \"$@\"; ./program"
+      dummy
+      $<TARGET_FILE:testTranslator> -std=c++17 -w -rose:verbose 0
+      ${_flags_${_mode}} ${_rex_lambda_includes}/rex_lambda_includes.cpp
+      -o program)
+  set_tests_properties(unparse_headers_rex_lambda_includes_${_mode}
+    PROPERTIES LABELS "UNPARSEHEADERTEST;rex;UNPARSER;headers")
+endforeach()
+
 # The output has the data itself, because the directory of the output can have
 # other files with the same names.
 foreach(_mode ast tokens headers header_tokens)
