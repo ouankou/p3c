@@ -312,6 +312,11 @@ extern ident_t rex_target_kernel_ident;
 
 struct __tgt_bin_desc *register_cubin(const char *);
 
+/* The number of iterations of a loop that takes steps through elements */
+static inline long long rex_omp_steps(long long elements, long long step) {
+  return elements > 0 ? (elements - 1) / step + 1 : 0;
+}
+
 #ifdef __cplusplus
 }
 
@@ -330,6 +335,65 @@ template <typename Value> struct rex_omp_variable {
 template <typename Value> rex_omp_variable<Value> rex_omp_copy(Value &value) {
   rex_omp_variable<Value> result = {value};
   return result;
+}
+
+/* Loops over iterators, and loops whose index has a type that depends on a
+   template parameter, count their iterations. */
+template <bool IsInteger> struct rex_omp_elements {
+  template <typename Low, typename High>
+  static long long count(const Low &low, const High &high,
+                         unsigned long long step, bool is_inclusive) {
+    return rex_omp_steps(high - low + (is_inclusive ? 1 : 0), step);
+  }
+  template <typename Index>
+  static Index find(const Index &first, unsigned long long distance) {
+    Index element = first;
+    element += static_cast<long long>(distance);
+    return element;
+  }
+};
+/* The type of the numbers can be too small for their difference, and the
+   difference of 64-bit numbers for a signed type. */
+template <> struct rex_omp_elements<true> {
+  template <typename Low, typename High>
+  static long long count(const Low &low, const High &high,
+                         unsigned long long step, bool is_inclusive) {
+    /* The loop compares both in their common type. */
+    return divide(true ? low : high, true ? high : low, step, is_inclusive);
+  }
+  template <typename Index>
+  static Index find(const Index &first, unsigned long long distance) {
+    return static_cast<Index>(static_cast<unsigned long long>(first) +
+                              distance);
+  }
+
+private:
+  template <typename Number>
+  static long long divide(Number low, Number high, unsigned long long step,
+                          bool is_inclusive) {
+    if (is_inclusive ? high < low : !(low < high))
+      return 0;
+    unsigned long long distance = static_cast<unsigned long long>(high) -
+                                  static_cast<unsigned long long>(low);
+    return static_cast<long long>((distance - (is_inclusive ? 0 : 1)) / step +
+                                  1);
+  }
+};
+template <typename Type> struct rex_omp_is_integer {
+  static const bool value = std::numeric_limits<Type>::is_integer &&
+                            sizeof(Type) <= sizeof(long long);
+};
+template <typename Low, typename High>
+long long rex_omp_count(const Low &low, const High &high,
+                        unsigned long long step, bool is_inclusive) {
+  return rex_omp_elements<rex_omp_is_integer<Low>::value>::count(
+      low, high, step, is_inclusive);
+}
+template <typename Index>
+Index rex_omp_element(const Index &first, unsigned long long number,
+                      unsigned long long step) {
+  return rex_omp_elements<rex_omp_is_integer<Index>::value>::find(
+      first, number * step);
 }
 
 /* Submit a task whose capture was allocated with new. */

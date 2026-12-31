@@ -16424,14 +16424,28 @@ bool SageInterface::hasMultipleInitStatmentsOrExpressions(
 
   return false;
 }
+bool SageInterface::isIteratorOrDependentType(SgType *type) {
+  switch (
+      Rose::AST::unspelledType(Rose::AST::referencedType(type))->variantT()) {
+  case V_SgPointerType:
+  case V_SgClassType:
+  case V_SgTemplateType:
+  case V_SgNonrealType:
+  case V_SgAutoType:
+  case V_SgTypeDependent:
+    return true;
+  default:
+    return false;
+  }
+}
+
 //! Based on AstInterface::IsFortranLoop() and ASTtools::getLoopIndexVar()
 // TODO check the loop index is not being written in the loop body
-bool SageInterface::isCanonicalForLoop(
-    SgNode *loop, SgInitializedName **ivar /*=NULL*/,
-    SgExpression **lb /*=NULL*/, SgExpression **ub /*=NULL*/,
-    SgExpression **step /*=NULL*/, SgStatement **body /*=NULL*/,
-    bool *hasIncrementalIterationSpace /*= NULL*/,
-    bool *isInclusiveUpperBound /*=NULL*/) {
+static bool readForLoop(SgNode *loop, bool has_iterator,
+                        SgInitializedName **ivar, SgExpression **lb,
+                        SgExpression **ub, SgExpression **step,
+                        SgStatement **body, bool *hasIncrementalIterationSpace,
+                        bool *isInclusiveUpperBound) {
   ROSE_ASSERT(loop != NULL);
   SgForStatement *fs = isSgForStatement(loop);
   if (fs == NULL)
@@ -16471,7 +16485,7 @@ bool SageInterface::isCanonicalForLoop(
       isCase1 = true;
     }
   } // other regular case: for (i=0;..)
-  else if (isAssignmentStatement(init1, &ivarast, &lbast)) {
+  else if (SageInterface::isAssignmentStatement(init1, &ivarast, &lbast)) {
     SgVarRefExp *var = isSgVarRefExp(skipLoopIdentityCasts(ivarast));
     if (var) {
       ivarname = var->get_symbol()->get_declaration();
@@ -16486,6 +16500,9 @@ bool SageInterface::isCanonicalForLoop(
 
   // Check loop index's type
   SgType *index_type = Rose::AST::unspelledType(ivarname->get_type());
+  const bool is_iterator = SageInterface::isIteratorOrDependentType(index_type);
+  if (has_iterator != is_iterator)
+    return false;
   switch (index_type->variantT()) {
   case V_SgTypeChar:
   case V_SgTypeSignedChar:
@@ -16493,7 +16510,7 @@ bool SageInterface::isCanonicalForLoop(
   case V_SgTypeBitInt:
     break;
   default:
-    if (!isStrictIntegerType(index_type))
+    if (!is_iterator && !SageInterface::isStrictIntegerType(index_type))
       return false;
   }
 
@@ -16580,7 +16597,7 @@ bool SageInterface::isCanonicalForLoop(
     stepast = buildIntVal(1);
 
   // TODO: check goto, longjmp, and throws that leave the loop.
-  if (!findBreakStmts(fs->get_loop_body()).empty())
+  if (!SageInterface::findBreakStmts(fs->get_loop_body()).empty())
     return false;
 
   // return loop information if requested
@@ -16778,12 +16795,22 @@ void SageInterface::setCanonicalForLoopInclusiveComparison(SgForStatement *loop,
   }
 }
 
-bool SageInterface::isCanonicalForLoop(SgForStatement *loop,
-                                       CanonicalLoopHeader &header) {
+bool SageInterface::isCanonicalForLoop(
+    SgNode *loop, SgInitializedName **ivar /*=NULL*/,
+    SgExpression **lb /*=NULL*/, SgExpression **ub /*=NULL*/,
+    SgExpression **step /*=NULL*/, SgStatement **body /*=NULL*/,
+    bool *hasIncrementalIterationSpace /*= NULL*/,
+    bool *isInclusiveUpperBound /*=NULL*/) {
+  return readForLoop(loop, false, ivar, lb, ub, step, body,
+                     hasIncrementalIterationSpace, isInclusiveUpperBound);
+}
+
+static bool readForLoopHeader(SgForStatement *loop, bool has_iterator,
+                              SageInterface::CanonicalLoopHeader &header) {
   header = {};
-  if (!isCanonicalForLoop(loop, &header.index, &header.lower, &header.upper,
-                          nullptr, nullptr, &header.increasing,
-                          &header.inclusive))
+  if (!readForLoop(loop, has_iterator, &header.index, &header.lower,
+                   &header.upper, nullptr, nullptr, &header.increasing,
+                   &header.inclusive))
     return false;
   CanonicalLoopIncrement increment;
   const bool has_increment = inspectCanonicalLoopIncrement(
@@ -16792,7 +16819,18 @@ bool SageInterface::isCanonicalForLoop(SgForStatement *loop,
       increment);
   ROSE_ASSERT(has_increment);
   header.stride = increment.magnitude;
+  header.adds_stride = increment.increasing;
   return true;
+}
+
+bool SageInterface::isCanonicalForLoop(SgForStatement *loop,
+                                       CanonicalLoopHeader &header) {
+  return readForLoopHeader(loop, false, header);
+}
+
+bool SageInterface::isIteratorForLoop(SgForStatement *loop,
+                                      CanonicalLoopHeader &header) {
+  return readForLoopHeader(loop, true, header);
 }
 
 namespace {

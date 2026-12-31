@@ -56,6 +56,7 @@ add_library(midend_pt OBJECT
   ompLowering/omp_cancellation.cpp
   ompLowering/omp_constructs.cpp
   ompLowering/omp_doacross.cpp
+  ompLowering/omp_pointer_loops.cpp
   ompLowering/omp_taskloop.cpp
   ompLowering/omp_atomic.cpp
   ompLowering/omp_utility.cpp

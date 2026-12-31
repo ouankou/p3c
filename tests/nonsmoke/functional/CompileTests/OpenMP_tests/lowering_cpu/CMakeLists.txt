@@ -79,6 +79,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_lastprivate.c
     rex_omp_lowering_lastprivate.cpp
     rex_omp_lowering_linear.c
+    rex_omp_lowering_iterator_loops.cpp
     rex_omp_lowering_loop_bounds.c
     rex_omp_lowering_local_prototypes.c
     rex_omp_lowering_local_prototypes.cpp
@@ -86,6 +87,9 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_local_types.cpp
     rex_omp_lowering_loop.c
     rex_omp_lowering_loop_pragmas.c
+    rex_omp_lowering_negative_strides.c
+    rex_omp_lowering_pointer_loops.c
+    rex_omp_lowering_pointer_loops.cpp
     rex_omp_lowering_moved_names.cpp
     rex_omp_lowering_masked_scope.cpp
     rex_omp_lowering_member_index_types.cpp
@@ -277,6 +281,7 @@ add_omp_lowering_cpu_compare_test(rex_omp_lowering_auto_parameters.cpp exact
 
 # These check their own results, because Clang's programs can hang or be wrong.
 set(OMP_LOWERING_CPU_SILENT_CASES
+    rex_omp_lowering_iterators_outside.cpp
     rex_omp_lowering_canceled_regions.cpp
     rex_omp_lowering_doacross.cpp
     rex_omp_lowering_last_iterations.c

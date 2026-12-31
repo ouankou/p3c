@@ -37,6 +37,26 @@ SgAttributedStatement *takeLoopAttributes(SgForStatement *loop);
 void returnLoopAttributes(SgForStatement *loop,
                           SgAttributedStatement *attributes);
 
+//! Whether the lowering can use vectors for the loops of a simd construct. The
+//! innermost index has to be an integer that counts up by one.
+bool canUseVectors(SgOmpClauseBodyStatement *simd);
+
+//! Gives the indices of a simd construct, which the program can use after the
+//! loop, a lastprivate clause.
+void returnIndices(SgOmpClauseBodyStatement *simd);
+
+//! Writes the header of a loop over iterators with built-in operators.
+void useBuiltInOperators(SgForStatement *loop);
+
+//! Lets the loops of a directive count elements if their indices are pointers,
+//! iterators or values whose type depends on a template parameter.
+void numberPointerLoops(SgOmpBodyStatement *directive,
+                        const std::vector<SgForStatement *> &loops);
+
+//! Whether a directive applies to the loops below it, which can also come from
+//! a directive inside it.
+bool hasAssociatedLoops(const SgNode *directive);
+
 //! Rewrites the loops of the tile directives, and those of the unroll
 //! directives that are inside a directive which needs their loop.
 void transformAssociatedLoops(SgSourceFile *);

@@ -10031,9 +10031,7 @@ void addClauseVariable(SgInitializedName *var,
   }
 }
 
-// Whether a directive applies to the loops below it, which can also come from a
-// directive inside it.
-static bool hasAssociatedLoops(const SgNode *directive) {
+bool hasAssociatedLoops(const SgNode *directive) {
   switch (directive->variantT()) {
   case V_SgOmpDistributeStatement:
   case V_SgOmpDistributeParallelForStatement:
@@ -10065,8 +10063,8 @@ static void resolveIndexType(SgForStatement *loop) {
 }
 
 // OpenMP describes more loops than a canonical loop of the AST: the index can
-// be on either side of the test, and a loop that counts by one can end with
-// `!=`.
+// be a pointer and on either side of the test, a loop that counts by one can
+// end with `!=`, and one that counts down can add a negative number.
 void normalizeAssociatedLoops(SgSourceFile *file) {
   for (SgOmpBodyStatement *directive :
        SageInterface::querySubTree<SgOmpBodyStatement>(file,
@@ -10084,13 +10082,16 @@ void normalizeAssociatedLoops(SgSourceFile *file) {
     const bool keeps_attributes =
         worksharing != nullptr &&
         (depth == 1 || !hasClause(worksharing, V_SgOmpCollapseClause));
+    std::vector<SgForStatement *> loops;
     while (depth > 0 && body != nullptr) {
       if (auto *block = isSgBasicBlock(body)) {
         const SgStatementPtrList &statements = block->get_statements();
         body = statements.size() == 1 ? statements.front() : nullptr;
       } else if (auto *loop = isSgForStatement(body)) {
         resolveIndexType(loop);
+        useBuiltInOperators(loop);
         SageInterface::normalizeAssociatedForLoopTest(loop);
+        loops.push_back(loop);
         body = loop->get_loop_body();
         --depth;
       } else if (auto *attributed = isSgAttributedStatement(body)) {
@@ -10101,6 +10102,12 @@ void normalizeAssociatedLoops(SgSourceFile *file) {
         break;
       }
     }
+    numberPointerLoops(directive, loops);
+    for (SgForStatement *loop : loops)
+      if (CanonicalLoopHeader header; isCanonicalForLoop(loop, header) &&
+                                      header.stride != nullptr &&
+                                      header.adds_stride != header.increasing)
+        normalizeForLoopIncrement(loop);
   }
 }
 

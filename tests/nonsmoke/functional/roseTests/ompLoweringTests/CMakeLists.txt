@@ -307,6 +307,7 @@ set(_omp_unsupported_clause_cases
   "device_error|line 5: an OpenMP construct in this place of a target region"
   "device_linear|line 4: a linear clause in a target region"
   "device_nested_loop|line 6: an OpenMP construct in this place of a target region"
+  "device_pointer_loop|line 3: a loop over pointers or iterators on a device"
   "device_template|line 2: a target region in a template|cpp"
   "device_this|line 4: a use of the object of a member function in a target region|cpp"
   "device_variable_array|line 3: an array with variable bounds that is declared in a target region"
@@ -320,6 +321,9 @@ set(_omp_unsupported_clause_cases
   "lastprivate_conditional|line 3: a conditional lastprivate clause"
   "local_prototype_overload|line 7: a function of a namespace that a block declares|cpp"
   "allocate_user_allocator|line 5: an allocator of the program"
+  "iterator_form|line 6: this form of a loop over iterators|cpp"
+  "pointer_loop_bounds|line 3: a loop over pointers or iterators whose bounds depend on another loop of the directive"
+  "pointer_loop_doacross|line 3: a loop over pointers or iterators whose iterations wait for each other"
   "requires_implementation|line 1: an implementation-defined requirement"
   "requires_shared_memory|line 1: memory that the host shares with a device"
   "threadprivate_initializer|line 9: a thread-local variable of this function|cpp"
@@ -822,6 +826,14 @@ if(ENABLE-C AND
     exact
     c
     simd_addr3/rex_omp_simd_nested_blocks_c)
+  add_omp_semantic_test(
+    omp_lowering_c_semantic_rex_omp_simd_strides_c
+    $<TARGET_FILE:rex_omp_simd_addr3_translator>
+    ${ROSE_LLVM_CLANG_C_DRIVER}
+    rex_omp_simd_strides.c
+    exact
+    c
+    simd_addr3/rex_omp_simd_strides_c)
 
   set(_omp_simd_length_cases
     "absent|rex_omp_simd_length_absent.c|_mm512_loadu_ps"
@@ -869,8 +881,6 @@ if(ENABLE-C AND
 
   set(_omp_simd_death_cases
     "strided|rex_omp_simd_strided_invalid.c|^REX_OMP_LOWERING_INVARIANT\\[omp-simd-address\\]: node=0x[[:xdigit:]]+ kind=SgMultiplyOp uses a non-affine index operation$"
-    "step|rex_omp_simd_step_invalid.c|^REX_OMP_LOWERING_INVARIANT\\[omp-simd-loop\\]: node=0x[[:xdigit:]]+ kind=SgForStatement does not count up by one$"
-    "decreasing|rex_omp_simd_decreasing_invalid.c|^REX_OMP_LOWERING_INVARIANT\\[omp-simd-loop\\]: node=0x[[:xdigit:]]+ kind=SgForStatement does not count up by one$"
     "runtime_index|rex_omp_simd_runtime_index_invalid.c|^REX_OMP_LOWERING_INVARIANT\\[omp-simd-address\\]: expression=0x[[:xdigit:]]+ kind=SgCastExp is not one exact target-ABI integral constant expression$"
     "mixed_type|rex_omp_simd_mixed_type_invalid.c|^REX_OMP_LOWERING_INVARIANT\\[omp-simd-type\\]: node=0x[[:xdigit:]]+ kind=SgCastExp is not an exact no-op scalar cast$"
     "mixed_lane_width|rex_omp_simd_mixed_lane_width_invalid.c|^REX_OMP_LOWERING_INVARIANT\\[intel-simd-width\\]: region mixes 32-bit and 64-bit lane widths before emission$"
