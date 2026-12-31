@@ -477,11 +477,8 @@ SgBasicBlock *Outliner::preprocess(SgStatement *s) {
  */
 
 Outliner::Result::Result(void) = default;
-Outliner::Result::Result(
-    SgFunctionDeclaration *decl, SgStatement *call,
-    SageInterface::DeferredTransformation input_deferredTransformation)
-    : decl_(decl), call_(call),
-      deferredTransformation(input_deferredTransformation) {}
+Outliner::Result::Result(SgFunctionDeclaration *decl, SgStatement *call)
+    : decl_(decl), call_(call) {}
 
 Outliner::Result::Result(const Result &b) = default;
 

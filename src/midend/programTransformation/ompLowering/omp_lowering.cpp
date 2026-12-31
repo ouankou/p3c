@@ -4601,9 +4601,7 @@ SgFunctionDeclaration *generateOutlinedTask(
       body_block, func_name, syms, pdSyms3, restoreVars, struct_decl, g_scope,
       local_type_template_plan, parameter_bindings, runtime_parameters);
   // insert the forward declaration
-  SgFunctionDeclaration *source_call_declaration = nullptr;
-  Outliner::insert(result, g_scope, body_block, source_call_declaration);
-  ROSE_ASSERT(source_call_declaration != nullptr);
+  Outliner::insert(result, g_scope, body_block);
 
   // C++ keeps these functions in the file: they can be templates, and can name
   // what only this file declares.

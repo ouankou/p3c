@@ -217,11 +217,6 @@ copyTemplateParameterForPrototype(SgTemplateParameter *source,
       source, "outliner-prototype-template-parameter");
 }
 
-enum class PrototypeDefinitionPolicy {
-  forbidCrossOutputDefinition,
-  preserveSameOutputFamily,
-};
-
 enum class PrototypeFamilyPolicy {
   canonicalReplacement,
   friendMember,
@@ -231,7 +226,6 @@ static SgFunctionDeclaration *
 generatePrototype(const SgFunctionDeclaration *full_decl,
                   const SageBuilder::function_declaration_ownership &ownership,
                   SgScopeStatement *scope, bool forceFreeFunctionScope,
-                  PrototypeDefinitionPolicy definitionPolicy,
                   PrototypeFamilyPolicy familyPolicy) {
   if (full_decl == NULL || scope == NULL) {
     fprintf(stderr,
@@ -262,7 +256,6 @@ generatePrototype(const SgFunctionDeclaration *full_decl,
   }
 
   std::vector<SgFunctionDeclaration *> sameOutputFamily;
-  if (definitionPolicy == PrototypeDefinitionPolicy::preserveSameOutputFamily) {
     if (definitionFile != prototypeFile) {
       fprintf(stderr,
               "REX_OUTLINER_INVARIANT[prototype-definition-policy]: "
@@ -299,13 +292,10 @@ generatePrototype(const SgFunctionDeclaration *full_decl,
               static_cast<void *>(priorCanonical));
       ROSE_ABORT();
     }
-  }
 
   auto enforce_definition_edge_contract =
       [&](SgFunctionDeclaration *prototype) -> SgFunctionDeclaration * {
     ROSE_ASSERT(prototype != NULL);
-    if (definitionPolicy ==
-        PrototypeDefinitionPolicy::preserveSameOutputFamily) {
       if (prototype->get_scope() != scope ||
           prototype->get_type() != full_decl->get_type()) {
         fprintf(stderr,
@@ -398,44 +388,6 @@ generatePrototype(const SgFunctionDeclaration *full_decl,
         }
       }
       return prototype;
-    }
-
-    if (definitionFile == prototypeFile) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[prototype-definition-policy]: "
-              "cross-output policy was selected for one physical output "
-              "file\n");
-      ROSE_ABORT();
-    }
-
-    std::set<SgFunctionDeclaration *> source_declarations;
-    source_declarations.insert(prototype);
-    if (SgFunctionDeclaration *first_nondef = isSgFunctionDeclaration(
-            prototype->get_firstNondefiningDeclaration()))
-      source_declarations.insert(first_nondef);
-
-    for (SgFunctionDeclaration *source_decl : source_declarations) {
-      if (source_decl == priorCanonical || source_decl == definition) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[prototype-definition-policy]: "
-                "cross-output prototype reused destination declaration=%p\n",
-                static_cast<void *>(source_decl));
-        ROSE_ABORT();
-      }
-      source_decl->set_definingDeclaration(NULL);
-      ROSE_ASSERT(source_decl->get_definingDeclaration() == NULL);
-    }
-    if (full_decl->get_firstNondefiningDeclaration() != priorCanonical ||
-        definition->get_definingDeclaration() != definition) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[prototype-definition-policy]: "
-              "cross-output prototype mutated destination family "
-              "definition=%p canonical=%p\n",
-              static_cast<void *>(definition),
-              static_cast<void *>(priorCanonical));
-      ROSE_ABORT();
-    }
-    return prototype;
   };
 
   if (SgTemplateFunctionDeclaration *template_decl =
@@ -549,7 +501,7 @@ generateFriendPrototype(const SgFunctionDeclaration *full_decl,
 
   SgGlobal *definitionGlobal = SageInterface::getGlobalScope(full_decl);
   SgGlobal *friendGlobal = SageInterface::getGlobalScope(class_scope);
-  if (definitionGlobal == NULL || friendGlobal == NULL ||
+  if (definitionGlobal == NULL || friendGlobal != definitionGlobal ||
       friendGlobal != class_scope) {
     fprintf(stderr,
             "REX_OUTLINER_INVARIANT[friend-family-policy]: definition=%p "
@@ -561,11 +513,6 @@ generateFriendPrototype(const SgFunctionDeclaration *full_decl,
             static_cast<void *>(friendGlobal));
     ROSE_ABORT();
   }
-  const PrototypeDefinitionPolicy definitionPolicy =
-      definitionGlobal == friendGlobal
-          ? PrototypeDefinitionPolicy::preserveSameOutputFamily
-          : PrototypeDefinitionPolicy::forbidCrossOutputDefinition;
-
   if (enable_debug) {
 #ifdef __linux__
     cout << "Entering " << __PRETTY_FUNCTION__ << endl;
@@ -583,7 +530,7 @@ generateFriendPrototype(const SgFunctionDeclaration *full_decl,
   SgFunctionDeclaration *proto = generatePrototype(
       full_decl,
       SageBuilder::function_declaration_ownership::sourceLexicalAtTop(scope),
-      class_scope, true, definitionPolicy, PrototypeFamilyPolicy::friendMember);
+      class_scope, true, PrototypeFamilyPolicy::friendMember);
   ROSE_ASSERT(proto != NULL);
 
   // Remove any 'extern' modifiers
@@ -603,11 +550,7 @@ generateFriendPrototype(const SgFunctionDeclaration *full_decl,
   ROSE_ASSERT(proto->get_parent() == scope);
   ROSE_ASSERT(proto->get_scope() == class_scope);
 
-  ROSE_ASSERT(
-      proto->get_definingDeclaration() ==
-      (definitionPolicy == PrototypeDefinitionPolicy::preserveSameOutputFamily
-           ? full_decl
-           : NULL));
+  ROSE_ASSERT(proto->get_definingDeclaration() == full_decl);
   return proto;
 }
 
@@ -917,9 +860,7 @@ insertGlobalPrototypeAtBoundary(SgFunctionDeclaration *def_decl,
                                 bool requires_external_linkage) {
   ASSERT_not_null(def_decl);
   ASSERT_not_null(scope);
-  SgGlobal *definition_global = SageInterface::getGlobalScope(def_decl);
-  ASSERT_not_null(definition_global);
-  const bool separate_outputs = definition_global != scope;
+  ROSE_ASSERT(SageInterface::getGlobalScope(def_decl) == scope);
   SgDeclarationStatement *insert_point =
       target != NULL ? findClosestGlobalInsertPoint(target) : NULL;
   if (insert_point != nullptr)
@@ -939,11 +880,9 @@ insertGlobalPrototypeAtBoundary(SgFunctionDeclaration *def_decl,
           ? SageBuilder::function_declaration_ownership::sourceLexicalBefore(
                 scope, insert_point)
           : SageBuilder::function_declaration_ownership::sourceLexicalIn(scope);
-  SgFunctionDeclaration *proto = generatePrototype(
-      def_decl, ownership, scope, false,
-      separate_outputs ? PrototypeDefinitionPolicy::forbidCrossOutputDefinition
-                       : PrototypeDefinitionPolicy::preserveSameOutputFamily,
-      PrototypeFamilyPolicy::canonicalReplacement);
+  SgFunctionDeclaration *proto =
+      generatePrototype(def_decl, ownership, scope, false,
+                        PrototypeFamilyPolicy::canonicalReplacement);
   ROSE_ASSERT(proto);
 
   if (insert_point != NULL)
@@ -982,7 +921,6 @@ insertGlobalPrototypeAtBoundary(SgFunctionDeclaration *def_decl,
     ROSE_ABORT();
   }
 
-  if (!separate_outputs) {
     SgFunctionDeclaration *first_non_def =
         isSgFunctionDeclaration(proto->get_firstNondefiningDeclaration());
     SgFunctionSymbol *symbol =
@@ -1011,7 +949,7 @@ insertGlobalPrototypeAtBoundary(SgFunctionDeclaration *def_decl,
         SageInterface::getEnclosingSourceFile(insert_point)
             ->get_unparseHeaderFiles())
       Outliner::moveToFile(proto, insert_point->get_file_info());
-    if (requires_external_linkage || Outliner::useNewFile) {
+    if (requires_external_linkage || Outliner::isSeparate(def_decl)) {
       const auto hasExternalOrDefaultStorage =
           [](SgFunctionDeclaration *declaration) {
             const SgStorageModifier &storage =
@@ -1032,7 +970,6 @@ insertGlobalPrototypeAtBoundary(SgFunctionDeclaration *def_decl,
       SageInterface::setStatic(def_decl);
       SageInterface::setStatic(first_non_def);
     }
-  }
 
   return proto;
 }
@@ -1059,20 +996,13 @@ static SgFunctionDeclaration *insertGlobalPrototype(
 
   source_canonical_before_insertion = findExactCanonicalDeclarationInScope(
       def, friendFunctionPrototypeList, scope);
-  SgGlobal *definition_global = SageInterface::getGlobalScope(def);
-  ASSERT_not_null(definition_global);
-  const bool separate_outputs = definition_global != scope;
-  const bool fresh_cross_output_source_family =
-      separate_outputs && friendFunctionPrototypeList.empty();
-  if (source_canonical_before_insertion == NULL &&
-      !fresh_cross_output_source_family) {
+  if (source_canonical_before_insertion == NULL) {
     fprintf(stderr,
             "REX_OUTLINER_INVARIANT[source-prototype-canonical]: "
-            "definition=%p definition-global=%p source-global=%p friends=%zu "
-            "has neither an exact source canonical declaration nor one fresh "
-            "cross-output source-family construction\n",
-            static_cast<void *>(def), static_cast<void *>(definition_global),
-            static_cast<void *>(scope), friendFunctionPrototypeList.size());
+            "definition=%p source-global=%p friends=%zu has no exact source "
+            "canonical declaration\n",
+            static_cast<void *>(def), static_cast<void *>(scope),
+            friendFunctionPrototypeList.size());
     ROSE_ABORT();
   }
 
@@ -1120,8 +1050,7 @@ static SgFunctionDeclaration *insertGlobalPrototype(
         canonical->get_scope() != scope || canonical_symbol_table == NULL ||
         canonical_symbol->get_parent() != canonical_symbol_table ||
         !canonical_symbol_table->exists(canonical_symbol) ||
-        (source_canonical_before_insertion != NULL &&
-         source_canonical_before_insertion != canonical &&
+        (source_canonical_before_insertion != canonical &&
          source_canonical_before_insertion->get_firstNondefiningDeclaration() !=
              canonical)) {
       fprintf(stderr,
@@ -1143,7 +1072,7 @@ static SgFunctionDeclaration *insertGlobalPrototype(
           proto_i != NULL ? isSgFunctionDeclaration(
                                 proto_i->get_firstNondefiningDeclaration())
                           : NULL;
-      if (proto_i == NULL || source_canonical_before_insertion == NULL ||
+      if (proto_i == NULL ||
           (prior != source_canonical_before_insertion && prior != canonical)) {
         fprintf(stderr,
                 "REX_OUTLINER_INVARIANT[friend-prototype-canonical]: "
@@ -1156,8 +1085,7 @@ static SgFunctionDeclaration *insertGlobalPrototype(
       }
       proto_i->set_firstNondefiningDeclaration(canonical);
 
-      if (!separate_outputs)
-        proto_i->set_definingDeclaration(def);
+      proto_i->set_definingDeclaration(def);
 
       SgClassDefinition *friend_owner =
           isSgClassDefinition(proto_i->get_parent());
@@ -1177,8 +1105,7 @@ static SgFunctionDeclaration *insertGlobalPrototype(
           canonical_symbol->get_symbol_basis() != canonical ||
           canonical_symbol->get_parent() != canonical_symbol_table ||
           !canonical_symbol_table->exists(canonical_symbol) ||
-          (separate_outputs ? proto_i->get_definingDeclaration() != NULL
-                            : proto_i->get_definingDeclaration() != def)) {
+          proto_i->get_definingDeclaration() != def) {
         fprintf(stderr,
                 "REX_OUTLINER_INVARIANT[friend-prototype-canonical]: "
                 "friend=%p owner=%p lexical-memberships=%zu semantic-scope=%p "
@@ -1210,8 +1137,7 @@ static SgFunctionDeclaration *insertGlobalPrototype(
 
     if (prototype->get_parent() != scope ||
         prototype->get_firstNondefiningDeclaration() != prototype ||
-        (!separate_outputs &&
-         def->get_firstNondefiningDeclaration() != prototype)) {
+        def->get_firstNondefiningDeclaration() != prototype) {
       fprintf(stderr,
               "REX_OUTLINER_INVARIANT[global-prototype-canonical]: "
               "prototype=%p parent=%p scope=%p definition=%p "
@@ -1224,25 +1150,7 @@ static SgFunctionDeclaration *insertGlobalPrototype(
       ROSE_ABORT();
     }
 
-    SgDeclarationStatement *prototype_definition =
-        prototype->get_definingDeclaration();
-    if (separate_outputs) {
-      if (prototype_definition != NULL) {
-        std::cerr
-            << "REX_OUTLINER_INVARIANT[global-prototype]: a declaration in "
-               "the source file must not retain a defining-declaration edge "
-               "to a definition moved to a separate output file\n";
-        ROSE_ABORT();
-      }
-      SgFunctionDeclaration *source_first_nondef =
-          isSgFunctionDeclaration(prototype->get_firstNondefiningDeclaration());
-      if (source_first_nondef == NULL ||
-          source_first_nondef->get_definingDeclaration() != NULL) {
-        std::cerr << "REX_OUTLINER_INVARIANT[global-prototype]: the source "
-                     "prototype chain retains a cross-file definition edge\n";
-        ROSE_ABORT();
-      }
-    } else if (prototype_definition != def) {
+    if (prototype->get_definingDeclaration() != def) {
       std::cerr << "REX_OUTLINER_INVARIANT[global-prototype]: an in-file "
                    "prototype must refer to its exact function definition\n";
       ROSE_ABORT();
@@ -1252,418 +1160,48 @@ static SgFunctionDeclaration *insertGlobalPrototype(
   return prototype;
 }
 
-// DQ (1/17/2020): Adding support for outlining functions in a new file where
-// the original file has a defining class declaration. This is an issue because
-// the new file used to build the file where we place the outlined functions is
-// a copy of the original file and so it will contain a second copy of the
-// defining class declaration.  This second copy of the defining class
-// declaration is not a violation of ODR if it has the same token sequence
-// (which should include the friend declaration), however more critically, the
-// outline function will not compile if it has a reference to a private or
-// protected member variable or function and so the friend function must be also
-// inserted into the second defining class declaration.
-
-class FindMatchingDefiningClassDeclarationTraversal
-    : public SgSimpleProcessing {
-public:
-  SgClassDeclaration *pattern;
-  std::string pattern_class_name;
-  SgClassDeclaration *matchingClassDeclaration;
-  // target is actually the source pattern we want to find a match for it.
-  FindMatchingDefiningClassDeclarationTraversal(SgClassDeclaration *target);
-
-  void visit(SgNode *astNode);
-};
-
-FindMatchingDefiningClassDeclarationTraversal::
-    FindMatchingDefiningClassDeclarationTraversal(SgClassDeclaration *target) {
-  ROSE_ASSERT(target != NULL);
-  pattern = target;
-  pattern_class_name = pattern->get_mangled_name();
-  matchingClassDeclaration = NULL;
-}
-//! Check if a node is a defining class declaration and its mangled name match a
-//! given pattern class name.
-void FindMatchingDefiningClassDeclarationTraversal::visit(SgNode *astNode) {
-  SgClassDeclaration *target = isSgClassDeclaration(astNode);
-
-  ROSE_ASSERT(pattern != NULL);
-
-  // Looking only for defining declarations.
-  if (target != NULL && target == target->get_definingDeclaration()) {
-    string target_class_name = target->get_mangled_name();
-    if (target_class_name == pattern_class_name) {
-      if (enable_debug) {
-        printf("Found a matching name! target_class_name = %s \n",
-               target_class_name.c_str());
-        target->get_file_info()->display();
-      }
-
-      matchingClassDeclaration = target;
-    }
-  }
-}
-
-SgClassDeclaration *
-findMatchingDefiningClassDeclaration(SgClassDeclaration *target);
-
-SgClassDeclaration *
-findMatchingDefiningClassDeclaration(SgSourceFile *targetFile,
-                                     SgClassDeclaration *target) {
-  // DQ (1/16/2020): Adding support for when the matching class is in the "*.C"
-  // source file, and thus appears in the generated "_lib.C" file as well. Since
-  // we no long share class declarations, we need to insert the friend function
-  // into all possible defining class declarations across all files.
-  if (enable_debug) {
-#ifdef __linux__
-    cout << "Entering " << __PRETTY_FUNCTION__
-         << " for the following pattern class declaration: " << endl;
-#endif
-    target->get_file_info()->display();
-  }
-
-  FindMatchingDefiningClassDeclarationTraversal t(target);
-
-  t.traverseWithinFile(targetFile, preorder);
-
-  return t.matchingClassDeclaration;
-}
-
 /*!
  *  \brief Given a 'friend' declaration, insert it into the given
  *  class definition.
  */
 static SgFunctionDeclaration *
 insertFriendDecl(const SgFunctionDeclaration *func, SgGlobal *sourceGlobal,
-                 SgClassDefinition *cls_def, FuncDeclList_t &sourceFriends,
-                 FuncDeclList_t &destinationFriends) {
-  SgFunctionDeclaration *friend_proto = 0;
+                 SgClassDefinition *cls_def) {
+  ROSE_ASSERT(func != nullptr && sourceGlobal != nullptr && cls_def != nullptr);
+  SgFunctionDeclaration *friend_proto =
+      generateFriendPrototype(func, cls_def, sourceGlobal);
+  ROSE_ASSERT(friend_proto->get_parent() == cls_def);
+  ROSE_ASSERT(friend_proto->get_scope() == sourceGlobal);
+  ROSE_ASSERT(cls_def->get_members().front() == friend_proto);
 
-  if (enable_debug)
-    printf("Entering insertFriendDecl(): func = %p \n", func);
-
-  if (func && sourceGlobal && cls_def) {
-    SgGlobal *definitionGlobal = SageInterface::getGlobalScope(func);
-    SgGlobal *classGlobal = SageInterface::getGlobalScope(cls_def);
-    if (definitionGlobal == NULL || classGlobal == NULL) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[friend-family-policy]: definition=%p "
-              "definition-global=%p class=%p class-global=%p has no exact "
-              "output family\n",
-              static_cast<const void *>(func),
-              static_cast<void *>(definitionGlobal),
-              static_cast<void *>(cls_def), static_cast<void *>(classGlobal));
-      ROSE_ABORT();
-    }
-
-    auto publishFriendFamily = [&](SgFunctionDeclaration *friendDeclaration) {
-      SgGlobal *friendGlobal = SageInterface::getGlobalScope(friendDeclaration);
-      FuncDeclList_t *family = NULL;
-      if (friendGlobal == sourceGlobal) {
-        family = &sourceFriends;
-      } else if (friendGlobal == definitionGlobal) {
-        family = &destinationFriends;
-      } else {
-        // More than one outlined region may already have copied the declaring
-        // class into a different generated translation unit.  A friend added
-        // to that earlier copy is a third, independent physical declaration
-        // family: it grants access in that class definition, but it must not
-        // acquire a defining edge into either the source file or the current
-        // outlined file.
-        SgFunctionDeclaration *canonical = isSgFunctionDeclaration(
-            friendDeclaration->get_firstNondefiningDeclaration());
-        SgFunctionSymbol *symbol =
-            canonical != NULL
-                ? isSgFunctionSymbol(canonical->get_symbol_from_symbol_table())
-                : NULL;
-        SgSymbolTable *table =
-            friendGlobal != NULL ? friendGlobal->get_symbol_table() : NULL;
-        if (friendGlobal == NULL ||
-            friendDeclaration->get_scope() != friendGlobal ||
-            canonical != friendDeclaration ||
-            friendDeclaration->get_definingDeclaration() != NULL ||
-            symbol == NULL || symbol->get_symbol_basis() != canonical ||
-            table == NULL || symbol->get_parent() != table ||
-            !table->exists(symbol)) {
-          fprintf(
-              stderr,
-              "REX_OUTLINER_INVARIANT[friend-independent-family]: "
-              "friend=%p global=%p scope=%p canonical=%p defining=%p "
-              "symbol=%p basis=%p table=%p does not identify one exact "
-              "independent output family\n",
-              static_cast<void *>(friendDeclaration),
-              static_cast<void *>(friendGlobal),
-              static_cast<void *>(friendDeclaration->get_scope()),
-              static_cast<void *>(canonical),
-              static_cast<void *>(friendDeclaration->get_definingDeclaration()),
-              static_cast<void *>(symbol),
-              static_cast<void *>(symbol != NULL ? symbol->get_symbol_basis()
-                                                 : NULL),
-              static_cast<void *>(table));
-          ROSE_ABORT();
-        }
-        return;
-      }
-      if (family == NULL || std::find(family->begin(), family->end(),
-                                      friendDeclaration) != family->end()) {
-        SgSourceFile *friendFile =
-            SageInterface::getEnclosingSourceFile(friendDeclaration);
-        SgSourceFile *sourceFile =
-            SageInterface::getEnclosingSourceFile(sourceGlobal);
-        SgSourceFile *definitionFile =
-            SageInterface::getEnclosingSourceFile(definitionGlobal);
-        SgSourceFile *classFile =
-            SageInterface::getEnclosingSourceFile(classGlobal);
-        fprintf(
-            stderr,
-            "REX_OUTLINER_INVARIANT[friend-family-policy]: friend=%p "
-            "global=%p file=%s source=%p file=%s destination=%p file=%s "
-            "class-global=%p file=%s has no unique exact family\n",
-            static_cast<void *>(friendDeclaration),
-            static_cast<void *>(friendGlobal),
-            friendFile != NULL ? friendFile->getFileName().c_str() : "<null>",
-            static_cast<void *>(sourceGlobal),
-            sourceFile != NULL ? sourceFile->getFileName().c_str() : "<null>",
-            static_cast<void *>(definitionGlobal),
-            definitionFile != NULL ? definitionFile->getFileName().c_str()
-                                   : "<null>",
-            static_cast<void *>(classGlobal),
-            classFile != NULL ? classFile->getFileName().c_str() : "<null>");
-        ROSE_ABORT();
-      }
-      family->push_back(friendDeclaration);
-    };
-
-    // A friend is semantically declared in the global scope belonging to its
-    // exact lexical class.  A copied destination class must never publish its
-    // symbol in the original translation unit.
-    friend_proto = generateFriendPrototype(func, cls_def, classGlobal);
-    ROSE_ASSERT(friend_proto != NULL);
-    ROSE_ASSERT(friend_proto->get_parent() == cls_def);
-    ROSE_ASSERT(friend_proto->get_scope() == classGlobal);
-    ROSE_ASSERT(cls_def->get_members().front() == friend_proto);
-    publishFriendFamily(friend_proto);
-
-    if (enable_debug) {
-      printf("In insertFriendDecl(): Built SgFunctionDeclaration: friend_proto "
-             "= %p = %s name = %s \n",
-             friend_proto, friend_proto->class_name().c_str(),
-             friend_proto->get_name().str());
-      {
-        bool isExtern = friend_proto->get_declarationModifier()
-                            .get_storageModifier()
-                            .isExtern();
-        bool linkageSpecified = (friend_proto->get_linkage().empty() == false);
-        bool isFriend = friend_proto->get_declarationModifier().isFriend();
-
-        printf(" --- isExtern = %s linkageSpecified = %s isFriend = %s \n",
-               isExtern ? "true" : "false", linkageSpecified ? "true" : "false",
-               isFriend ? "true" : "false");
-      }
-    }
-
-    bool includingSelf = true;
-    SgSourceFile *sourceFile =
-        SageInterface::getEnclosingNode<SgSourceFile>(cls_def, includingSelf);
-    ROSE_ASSERT(sourceFile != NULL);
-
-    if (enable_debug) {
-      printf(
-          "In insertFriendDecl(): sourceFile->get_unparseHeaderFiles() = %s \n",
-          sourceFile->get_unparseHeaderFiles() ? "true" : "false");
-      printf(
-          "In insertFriendDecl(): Outliner::useNewFile                 = %s \n",
-          Outliner::useNewFile ? "true" : "false");
-    }
-
-    if (Outliner::useNewFile == true) {
-      if (enable_debug) {
-        printf("#################################################### \n");
-        printf("Inserting friend_proto = %p into cls_def = %p (this should "
-               "have been defered) \n",
-               friend_proto, cls_def);
-        printf("#################################################### \n");
-      }
-      // DQ (1/17/2020): Now we need to see the class definition is from the
-      // input file (*.C) file and if so there will be another class definition
-      // in the generated file for the outline functions (*_lib.C file). And we
-      // need to add a copy of the friend function there as well.  This is
-      // important for ODR generally, but more specifically becasue the outlined
-      // function accessing the member variable has will be in the generated
-      // file with the second class definition.
-
-      string filename =
-          cls_def->get_startOfConstruct()->get_physical_filename();
-      bool includingSelf = false;
-      SgClassDeclaration *targetClassDeclaration = cls_def->get_declaration();
-      ROSE_ASSERT(targetClassDeclaration != NULL);
-
-      SgSourceFile *sourceFileOfClassDeclaration =
-          getEnclosingSourceFile(targetClassDeclaration, includingSelf);
-      ROSE_ASSERT(sourceFileOfClassDeclaration != NULL);
-      bool filename_matches_source_file =
-          (filename == sourceFileOfClassDeclaration->getFileName());
-      if (filename_matches_source_file == true) {
-        if (enable_debug)
-          printf("Look for other matching class definitions in the associated "
-                 "file where the outlined functions are put \n");
-
-        SgProject *project = getEnclosingNode<SgProject>(
-            sourceFileOfClassDeclaration, includingSelf);
-
-        // DQ (1/16/2020): Check for the possability of a second class if this
-        // class was in the source file that was copied.
-        SgFileList *fileListNode = project->get_fileList_ptr();
-        SgFilePtrList &fileList = fileListNode->get_listOfFiles();
-        if (enable_debug)
-          printf("#################### fileList.size() = %zu \n",
-                 fileList.size());
-
-        for (size_t i = 0; i < fileList.size(); i++) {
-          SgSourceFile *alternativeSourceFile = isSgSourceFile(fileList[i]);
-          ROSE_ASSERT(alternativeSourceFile != NULL);
-          if (enable_debug)
-            printf("alternativeSourceFile = %p = %s \n", alternativeSourceFile,
-                   alternativeSourceFile->getFileName().c_str());
-
-          if (alternativeSourceFile != sourceFileOfClassDeclaration) {
-            // Search for defining class declaration matching
-            // sourceFileOfClassDeclaration.
-            if (enable_debug)
-              printf("Search for class name = %s in file = %s \n",
-                     targetClassDeclaration->get_name().str(),
-                     alternativeSourceFile->getFileName().c_str());
-
-            // Search in file for additional defining declaration matching
-            // targetClassDeclaration.
-            SgClassDeclaration *matchingClassDeclaration =
-                findMatchingDefiningClassDeclaration(alternativeSourceFile,
-                                                     targetClassDeclaration);
-            if (matchingClassDeclaration != NULL) {
-
-              SgClassDefinition *matchingClassDefinition =
-                  matchingClassDeclaration->get_definition();
-              ROSE_ASSERT(matchingClassDefinition != NULL);
-
-              // insert a copy of the friend function declaration into the
-              // matchingClassDeclaration.
-              size_t orig_count = matchingClassDefinition->get_members().size();
-              if (enable_debug) {
-                printf(" --- insert a copy of the friend function declaration "
-                       "into the matchingClassDeclaration's definition: "
-                       "members size=%lu\n",
-                       matchingClassDefinition->get_members().size());
-                matchingClassDefinition->get_file_info()->display();
-              }
-
-              // Initially we can test this by making a copy of the pointer, but
-              // later it should be deep copy.
-              // SgFunctionDeclaration* friendFunction = friend_proto;
-              SgGlobal *alternativeGlobalScope =
-                  alternativeSourceFile->get_globalScope();
-              ROSE_ASSERT(alternativeGlobalScope != NULL);
-              SgFunctionDeclaration *friendFunction = generateFriendPrototype(
-                  func, matchingClassDefinition, alternativeGlobalScope);
-              ROSE_ASSERT(friendFunction->get_parent() ==
-                          matchingClassDefinition);
-              ROSE_ASSERT(friendFunction->get_scope() ==
-                          alternativeGlobalScope);
-              ROSE_ASSERT(matchingClassDefinition->get_members().front() ==
-                          friendFunction);
-              publishFriendFamily(friendFunction);
-
-              // Also mark the class definition as transformed.
-              matchingClassDefinition->markAsModified();
-              ROSE_ASSERT(orig_count + 1 ==
-                          matchingClassDefinition->get_members().size());
-              Sg_File_Info *matching_class_info =
-                  matchingClassDefinition->get_file_info();
-              const int matching_class_physical_id =
-                  matching_class_info != NULL
-                      ? matching_class_info->get_physical_file_id()
-                      : -1;
-              if (matching_class_physical_id < 0) {
-                fprintf(stderr,
-                        "REX_OUTLINER_INVARIANT[friend-ownership]: class=%s "
-                        "in generated source=%s has no exact physical "
-                        "ownership\n",
-                        matchingClassDeclaration->get_name().str(),
-                        alternativeSourceFile->getFileName().c_str());
-                ROSE_ABORT();
-              }
-              if (friendFunction->get_file_info() == NULL ||
-                  friendFunction->get_file_info()->get_physical_file_id() !=
-                      matching_class_physical_id ||
-                  !friendFunction->get_file_info()->isTransformation() ||
-                  !friendFunction->get_file_info()
-                       ->isOutputInCodeGeneration()) {
-                fprintf(stderr,
-                        "REX_OUTLINER_INVARIANT[friend-ownership]: "
-                        "friend=%s was not published by its typed lexical "
-                        "builder in physical file=%d\n",
-                        friendFunction->get_name().str(),
-                        matching_class_physical_id);
-                ROSE_ABORT();
-              }
-              friendFunction->markAsModified();
-              if (enable_debug) {
-                cout << "after insertion, checking the matching class "
-                        "definition for the result,  members size="
-                     << matchingClassDefinition->get_members().size() << endl;
-                matchingClassDeclaration->unparseToString();
-              }
-            }
-          }
-        } // end for (fileLIst)
-
-      } else {
-        if (enable_debug)
-          cout << "The class definition is in a header file (not the input "
-                  "file), so we should not have to worry about any repeated "
-                  "definition."
-               << endl;
-      }
-    }
-
-    Sg_File_Info *class_info = cls_def->get_file_info();
-    const int class_physical_id =
-        class_info != NULL ? class_info->get_physical_file_id() : -1;
-    if (class_physical_id < 0) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[friend-ownership]: target class for "
-              "friend=%s has no exact physical ownership\n",
-              friend_proto->get_name().str());
-      ROSE_ABORT();
-    }
-    if (friend_proto->get_file_info() == NULL ||
-        friend_proto->get_file_info()->get_physical_file_id() !=
-            class_physical_id ||
-        !friend_proto->get_file_info()->isTransformation() ||
-        !friend_proto->get_file_info()->isOutputInCodeGeneration()) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[friend-ownership]: friend=%s was not "
-              "published by its typed lexical builder in physical file=%d\n",
-              friend_proto->get_name().str(), class_physical_id);
-      ROSE_ABORT();
-    }
-
-    // DQ (6/4/2019): Need to mark this as a modification, so that it will be
-    // detected as something to trigger the output of the header file when the
-    // class declaration appears in a header file. Maybe the insert function
-    // should do this?
-    friend_proto->markAsModified();
-    cls_def->markAsModified();
+  Sg_File_Info *class_info = cls_def->get_file_info();
+  const int class_physical_id =
+      class_info != NULL ? class_info->get_physical_file_id() : -1;
+  if (class_physical_id < 0) {
+    fprintf(stderr,
+            "REX_OUTLINER_INVARIANT[friend-ownership]: target class for "
+            "friend=%s has no exact physical ownership\n",
+            friend_proto->get_name().str());
+    ROSE_ABORT();
+  }
+  if (friend_proto->get_file_info() == NULL ||
+      friend_proto->get_file_info()->get_physical_file_id() !=
+          class_physical_id ||
+      !friend_proto->get_file_info()->isTransformation() ||
+      !friend_proto->get_file_info()->isOutputInCodeGeneration()) {
+    fprintf(stderr,
+            "REX_OUTLINER_INVARIANT[friend-ownership]: friend=%s was not "
+            "published by its typed lexical builder in physical file=%d\n",
+            friend_proto->get_name().str(), class_physical_id);
+    ROSE_ABORT();
   }
 
-  if (enable_debug) {
-    ROSE_ASSERT(friend_proto != NULL);
-    printf("Exiting insertFriendDecl(): func = %p friend_proto = %p "
-           "friend_proto->isFriend = %s \n",
-           func, friend_proto,
-           friend_proto->get_declarationModifier().isFriend() ? "true"
-                                                              : "false");
-  }
-
+  // DQ (6/4/2019): Need to mark this as a modification, so that it will be
+  // detected as something to trigger the output of the header file when the
+  // class declaration appears in a header file. Maybe the insert function
+  // should do this?
+  friend_proto->markAsModified();
+  cls_def->markAsModified();
   return friend_proto;
 }
 
@@ -1967,97 +1505,48 @@ static SgClassDefinition *isProtPrivMember(SgNonrealRefExp *member) {
 /*!
  *  \brief Inserts all necessary friend declarations.
  *
- *  \returns A list, 'friends', of all generated friend declarations.
+ *  \returns A list of all generated friend declarations.
  *  func: the generated outlined function
+ *  scope: the global scope that the functions belong to
  */
-// static void insertFriendDecls (SgFunctionDeclaration* func, SgGlobal* scope,
-// FuncDeclList_t& friends)
-static
-    // DQ (11/19/2020): DeferredTransformation support was moved to the
-    // SageInterface namespace to support more general usage.
-    // Outliner::DeferredTransformation
-    SageInterface::DeferredTransformation
-    insertFriendDecls(SgFunctionDeclaration *func, SgGlobal *scope,
-                      FuncDeclList_t &friends) {
-  if (enable_debug) {
-    printf("************************************************************ \n");
-    printf("TOP of insertFriendDecls(): func = %p = %s \n", func,
-           func->class_name().c_str());
-    bool isExtern =
-        (func->get_declarationModifier().get_storageModifier().isExtern() ==
-         true);
-    bool linkageSpecified = (func->get_linkage().empty() == false);
-    bool isFriend = (func->get_declarationModifier().isFriend() == true);
-    bool isDefiningDeclaration = (func->get_definition() != NULL);
-    printf(" --- isExtern = %s linkageSpecified = %s isFriend = %s "
-           "isDefiningDeclaration = %s \n",
-           isExtern ? "true" : "false", linkageSpecified ? "true" : "false",
-           isFriend ? "true" : "false",
-           isDefiningDeclaration ? "true" : "false");
+static FuncDeclList_t insertFriendDecls(SgFunctionDeclaration *func,
+                                        SgGlobal *scope) {
+  ROSE_ASSERT(func != nullptr && scope != nullptr);
 
-    printf(" --- scope = %p = %s \n", scope, scope->class_name().c_str());
-    printf(" --- friends list size = %" PRIuPTR " \n", friends.size());
-    printf("************************************************************ \n");
-  }
+  // Collect a list of all classes that need a 'friend' decl.
+  // The outlining target has accesses to those classes' private/protected
+  // members
+  typedef set<SgClassDefinition *> ClassDefSet_t;
+  ClassDefSet_t classes;
 
-  SageInterface::DeferredTransformation deferedFriendTransformation;
+  // better algorithm in one pass to find all types of nodes
+  RoseAst ast(func);
+  for (RoseAst::iterator i = ast.begin(); i != ast.end(); ++i) {
+    SgClassDefinition *cl_def = NULL;
+    // variable declarations may use some private types.
+    if (SgInitializedName *init_name = isSgInitializedName(*i)) {
+      cl_def = Outliner::classWithHiddenType(init_name->get_type());
+      // The structure around a private array copies the elements.
+      if (cl_def == NULL && isSgClassDefinition(init_name->get_scope()))
+        cl_def = classWithHiddenCopyConstructor(init_name->get_type());
+    } else if (SgVarRefExp *v_ref = isSgVarRefExp(*i)) {
+      cl_def = isProtPrivMember(v_ref);
 
-  if (func && scope) {
-    if (enable_debug)
-      printf("In insertFriendDecls(): friends list size = %" PRIuPTR " \n",
-             friends.size());
-
-    // Collect a list of all classes that need a 'friend' decl.
-    // The outlining target has accesses to those classes' private/protected
-    // members
-    typedef set<SgClassDefinition *> ClassDefSet_t;
-    ClassDefSet_t classes;
-
-    // better algorithm in one pass to find all types of nodes
-    RoseAst ast(func);
-    for (RoseAst::iterator i = ast.begin(); i != ast.end(); ++i) {
-      SgClassDefinition *cl_def = NULL;
-      // variable declarations may use some private types.
-      if (SgInitializedName *init_name = isSgInitializedName(*i)) {
-        cl_def = Outliner::classWithHiddenType(init_name->get_type());
-        // The structure around a private array copies the elements.
-        if (cl_def == NULL && isSgClassDefinition(init_name->get_scope()))
-          cl_def = classWithHiddenCopyConstructor(init_name->get_type());
-      } else if (SgVarRefExp *v_ref = isSgVarRefExp(*i)) {
-        cl_def = isProtPrivMember(v_ref);
-
-        if (enable_debug) {
-          printf("In insertFriendDecls(): after isProtPrivMember(): cl_def = "
-                 "%p \n",
-                 cl_def);
-          SgVariableSymbol *variableSymbol = v_ref->get_symbol();
-          ROSE_ASSERT(variableSymbol != NULL);
-          SgInitializedName *initializedName =
-              variableSymbol->get_declaration();
-          ROSE_ASSERT(initializedName != NULL);
-          printf("In insertFriendDecls(): v_ref = %p = %s initializedName name "
-                 "= %s \n",
-                 v_ref, v_ref->class_name().c_str(),
-                 initializedName->get_name().str());
-          printf("In insertFriendDecls(): cl_def = %p \n", cl_def);
-        }
-        if (cl_def == NULL) {
-          if (enable_debug) {
-            ROSE_ASSERT(v_ref->get_type() != NULL);
-            printf(
-                "Calling classWithHiddenType(): v_ref->get_type() = %p = %s \n",
-                v_ref->get_type(), v_ref->get_type()->class_name().c_str());
-          }
-          cl_def = Outliner::classWithHiddenType(v_ref->get_type());
-        }
-        // The region of the clause copies the variable.
-        if (cl_def == NULL && v_ref->get_parent() != NULL &&
-            isSgOmpFirstprivateClause(v_ref->get_parent()->get_parent()))
-          cl_def = classWithHiddenCopyConstructor(
-              captureValueType(v_ref->get_type()));
-      } else if (SgEnumVal *v_ref = isSgEnumVal(*i)) {
-        // EnumVal may have a private type: TODO: all expressions should be
-        // check against private type
+      if (enable_debug) {
+        printf("In insertFriendDecls(): after isProtPrivMember(): cl_def = "
+               "%p \n",
+               cl_def);
+        SgVariableSymbol *variableSymbol = v_ref->get_symbol();
+        ROSE_ASSERT(variableSymbol != NULL);
+        SgInitializedName *initializedName = variableSymbol->get_declaration();
+        ROSE_ASSERT(initializedName != NULL);
+        printf("In insertFriendDecls(): v_ref = %p = %s initializedName name "
+               "= %s \n",
+               v_ref, v_ref->class_name().c_str(),
+               initializedName->get_name().str());
+        printf("In insertFriendDecls(): cl_def = %p \n", cl_def);
+      }
+      if (cl_def == NULL) {
         if (enable_debug) {
           ROSE_ASSERT(v_ref->get_type() != NULL);
           printf(
@@ -2065,195 +1554,95 @@ static
               v_ref->get_type(), v_ref->get_type()->class_name().c_str());
         }
         cl_def = Outliner::classWithHiddenType(v_ref->get_type());
-      } else if (auto *member = isSgNonrealRefExp(*i))
-        cl_def = isProtPrivMember(member);
-      else if (SgMemberFunctionRefExp *f_ref = isSgMemberFunctionRefExp(*i))
-        cl_def = isProtPrivMember(f_ref);
-      else if (SgConstructorInitializer *ctor =
-                   isSgConstructorInitializer(*i)) {
-        // C++ constructors are called through SgConstructorInitializer, not
-        // SgMemberFunctionRefExp.
-        SgMemberFunctionDeclaration *fuc_decl = ctor->get_declaration();
-        SgClassDeclaration *cls_decl = ctor->get_class_decl();
-        if (!cls_decl) {
-          printf("Warning: calling classes.insert() friend decl: constructor "
-                 "has no class declaration = %p = %s \n",
+      }
+      // The region of the clause copies the variable.
+      if (cl_def == NULL && v_ref->get_parent() != NULL &&
+          isSgOmpFirstprivateClause(v_ref->get_parent()->get_parent()))
+        cl_def =
+            classWithHiddenCopyConstructor(captureValueType(v_ref->get_type()));
+    } else if (SgEnumVal *v_ref = isSgEnumVal(*i)) {
+      // EnumVal may have a private type: TODO: all expressions should be
+      // check against private type
+      if (enable_debug) {
+        ROSE_ASSERT(v_ref->get_type() != NULL);
+        printf("Calling classWithHiddenType(): v_ref->get_type() = %p = %s \n",
+               v_ref->get_type(), v_ref->get_type()->class_name().c_str());
+      }
+      cl_def = Outliner::classWithHiddenType(v_ref->get_type());
+    } else if (auto *member = isSgNonrealRefExp(*i))
+      cl_def = isProtPrivMember(member);
+    else if (SgMemberFunctionRefExp *f_ref = isSgMemberFunctionRefExp(*i))
+      cl_def = isProtPrivMember(f_ref);
+    else if (SgConstructorInitializer *ctor = isSgConstructorInitializer(*i)) {
+      // C++ constructors are called through SgConstructorInitializer, not
+      // SgMemberFunctionRefExp.
+      SgMemberFunctionDeclaration *fuc_decl = ctor->get_declaration();
+      SgClassDeclaration *cls_decl = ctor->get_class_decl();
+      if (!cls_decl) {
+        printf("Warning: calling classes.insert() friend decl: constructor "
+               "has no class declaration = %p = %s \n",
+               ctor, ctor->class_name().c_str());
+        continue;
+      } else {
+        SgClassDeclaration *def_cls_decl =
+            isSgClassDeclaration(cls_decl->get_definingDeclaration());
+        if (!def_cls_decl) {
+          printf("Calling classes.insert(): constructor's class declaration "
+                 "has no defining declaration = %p = %s \n",
                  ctor, ctor->class_name().c_str());
           continue;
-        } else {
-          SgClassDeclaration *def_cls_decl =
-              isSgClassDeclaration(cls_decl->get_definingDeclaration());
-          if (!def_cls_decl) {
-            printf("Calling classes.insert(): constructor's class declaration "
-                   "has no defining declaration = %p = %s \n",
-                   ctor, ctor->class_name().c_str());
-            continue;
-          }
+        }
 
-          SgClassDefinition *class_def = def_cls_decl->get_definition();
-          if (fuc_decl != NULL) {
-            if (isProtPriv(fuc_decl))
-              cl_def = class_def;
-          } else if (classHasNonPublicConstructor(class_def)) {
+        SgClassDefinition *class_def = def_cls_decl->get_definition();
+        if (fuc_decl != NULL) {
+          if (isProtPriv(fuc_decl))
             cl_def = class_def;
-          }
+        } else if (classHasNonPublicConstructor(class_def)) {
+          cl_def = class_def;
         }
       }
+    }
 
-      // Local classes and lambdas move with the code that uses them.
-      if (cl_def != NULL && !SageInterface::isAncestor(func, cl_def)) {
-        if (enable_debug)
-          printf("Calling classes.insert(): variables: cl_def = %p = %s \n",
-                 cl_def, cl_def->class_name().c_str());
-        classes.insert(definitionInSource(cl_def));
-      }
-    } // end for RoseAst iterator
-
-    // DQ (8/13/2019): Set the target classes.
-    if (enable_debug)
-      printf("Set the targetClasses: (disabled): "
-             "deferedFriendTransformation.targetClasses = classes \n");
-    deferedFriendTransformation.targetClasses = classes;
-
-    // Insert 'em
-    for (ClassDefSet_t::iterator c = classes.begin(); c != classes.end(); ++c) {
-      ROSE_ASSERT(*c);
-      if (enable_debug) {
-        SgClassDefinition *classDefinition = *c;
-        SgClassDeclaration *classDeclaration =
-            classDefinition->get_declaration();
-        if (enable_debug)
-          printf("Building friend function for classDeclaration = %p = %s name "
-                 "= %s \n",
-                 classDeclaration, classDeclaration->class_name().c_str(),
-                 classDeclaration->get_name().str());
-      }
-      // scope: the global scope in which the symbols should be inserted
-      // class definition: the scope in which we insert friend declarations
-      SgFunctionDeclaration *friend_decl = insertFriendDecl(
-          func, scope, *c, friends, deferedFriendTransformation.targetFriends);
-      ROSE_ASSERT(friend_decl != NULL);
-      if (enable_debug) {
-        printf("+++++++++++++++++++ friend_decl = %p = %s \n", friend_decl,
-               friend_decl->class_name().c_str());
-        bool isExtern = (friend_decl->get_declarationModifier()
-                             .get_storageModifier()
-                             .isExtern() == true);
-        bool linkageSpecified = (friend_decl->get_linkage().empty() == false);
-        bool isFriend =
-            (friend_decl->get_declarationModifier().isFriend() == true);
-        bool isDefiningDeclaration = (friend_decl->get_definition() != NULL);
-        printf(" --- isExtern = %s linkageSpecified = %s isFriend = %s "
-               "isDefiningDeclaration = %s \n",
-               isExtern ? "true" : "false", linkageSpecified ? "true" : "false",
-               isFriend ? "true" : "false",
-               isDefiningDeclaration ? "true" : "false");
-      }
-      const bool sourceFriend = std::find(friends.begin(), friends.end(),
-                                          friend_decl) != friends.end();
-      const bool destinationFriend =
-          std::find(deferedFriendTransformation.targetFriends.begin(),
-                    deferedFriendTransformation.targetFriends.end(),
-                    friend_decl) !=
-          deferedFriendTransformation.targetFriends.end();
-      SgGlobal *definitionGlobal = SageInterface::getGlobalScope(func);
-      SgFunctionDeclaration *sourceFamilyDefinition =
-          definitionGlobal == scope ? const_cast<SgFunctionDeclaration *>(func)
-                                    : NULL;
-      if (sourceFriend == destinationFriend ||
-          (sourceFriend && (friend_decl->get_scope() != scope ||
-                            friend_decl->get_definingDeclaration() !=
-                                sourceFamilyDefinition)) ||
-          (destinationFriend &&
-           (friend_decl->get_scope() != definitionGlobal ||
-            friend_decl->get_definingDeclaration() != func))) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[friend-family-policy]: friend=%p "
-                "source=%d destination=%d semantic-scope=%p definition=%p "
-                "did not publish one exact output family\n",
-                static_cast<void *>(friend_decl), sourceFriend ? 1 : 0,
-                destinationFriend ? 1 : 0,
-                static_cast<void *>(friend_decl->get_scope()),
-                static_cast<void *>(friend_decl->get_definingDeclaration()));
-        ROSE_ABORT();
-      }
+    // Local classes and lambdas move with the code that uses them.
+    if (cl_def != NULL && !SageInterface::isAncestor(func, cl_def)) {
       if (enable_debug)
-        printf("friend_decl = %p friend_decl->get_definingDeclaration() = %p "
-               "friends list size = %zu \n",
-               friend_decl, friend_decl->get_definingDeclaration(),
-               friends.size());
+        printf("Calling classes.insert(): variables: cl_def = %p = %s \n",
+               cl_def, cl_def->class_name().c_str());
+      classes.insert(definitionInSource(cl_def));
     }
+  } // end for RoseAst iterator
 
-    if (enable_debug)
-      printf("friends list size = %zu \n", friends.size());
-
-    if (deferedFriendTransformation.targetClasses.size() >= 2) {
-      printf("NOTE: In insertFriendDecls(): "
-             "deferedFriendTransformation.targetClasses.size() = %zu \n",
-             deferedFriendTransformation.targetClasses.size());
+  FuncDeclList_t friends;
+  for (SgClassDefinition *definition : classes) {
+    SgFunctionDeclaration *declaration =
+        insertFriendDecl(func, scope, definition);
+    if (declaration->get_scope() != scope ||
+        declaration->get_definingDeclaration() != func) {
+      fprintf(stderr,
+              "REX_OUTLINER_INVARIANT[friend-family-policy]: friend=%p "
+              "semantic-scope=%p definition=%p did not join the family of the "
+              "outlined function\n",
+              static_cast<void *>(declaration),
+              static_cast<void *>(declaration->get_scope()),
+              static_cast<void *>(declaration->get_definingDeclaration()));
+      ROSE_ABORT();
     }
-    // Existing application code requires up to four target classes.
-    ROSE_ASSERT(deferedFriendTransformation.targetClasses.size() <= 4);
-    for (SgFunctionDeclaration *destinationFriend :
-         deferedFriendTransformation.targetFriends) {
-      if (destinationFriend == NULL ||
-          SageInterface::getGlobalScope(destinationFriend) !=
-              SageInterface::getGlobalScope(func) ||
-          destinationFriend->get_firstNondefiningDeclaration() !=
-              func->get_firstNondefiningDeclaration() ||
-          destinationFriend->get_definingDeclaration() != func) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[friend-family-policy]: destination "
-                "friend=%p did not join definition=%p canonical=%p\n",
-                static_cast<void *>(destinationFriend),
-                static_cast<void *>(func),
-                static_cast<void *>(func->get_firstNondefiningDeclaration()));
-        ROSE_ABORT();
-      }
-    }
-  } else {
-    // DQ (1/17/2020): Adding debugging information.
-    if (func == NULL) {
-      printf("NOTE: In insertFriendDecls(): func == NULL \n");
-    } else {
-      printf("NOTE: In insertFriendDecls(): scope == NULL: func = %p = %s \n",
-             func, func->class_name().c_str());
-    }
-
-    if (scope == NULL) {
-      printf("NOTE: In insertFriendDecls(): scope == NULL \n");
-    } else {
-      printf("NOTE: In insertFriendDecls(): func == NULL: scope = %p = %s \n",
-             scope, scope->class_name().c_str());
-    }
+    friends.push_back(declaration);
   }
-
-  if (enable_debug) {
-    printf("******************************************************** \n");
-    printf("Leaving insertFriendDecls(): friends list size = %" PRIuPTR " \n",
-           friends.size());
-    printf("******************************************************** \n");
-  }
-
-  return deferedFriendTransformation;
+  return friends;
 }
 
 // =====================================================================
-//! Insert func into scope (could be either original scope or the new scope from
-//! a new file),
-//  and insert necessary declarations into the global scope of
-//  target's original enclosing function).
+//! Insert func into the global scope of the target's original enclosing
+//! function, and insert the necessary declarations there.  Returns the
+//! declaration that calls refer to.
 
-SageInterface::DeferredTransformation
-Outliner::insert(SgFunctionDeclaration *func, SgScopeStatement *scope,
-                 SgBasicBlock *target_outlined_code,
-                 SgFunctionDeclaration *&source_call_declaration) {
-  // Scope is the global scope of the outlined location (could be in a separate
-  // file).
+SgFunctionDeclaration *Outliner::insert(SgFunctionDeclaration *func,
+                                        SgScopeStatement *scope,
+                                        SgBasicBlock *target_outlined_code) {
   ROSE_ASSERT(func != NULL && scope != NULL);
   ROSE_ASSERT(Outliner::isValidOutliningScope(scope));
   ROSE_ASSERT(target_outlined_code != NULL);
-  source_call_declaration = NULL;
 
   ROSE_ASSERT(func->get_parameterList()->get_parent() != NULL);
 
@@ -2263,14 +1652,9 @@ Outliner::insert(SgFunctionDeclaration *func, SgScopeStatement *scope,
 
   ROSE_ASSERT(target_func->get_parameterList()->get_parent() != NULL);
 
-  // This is the global scope of the original file
   SgGlobal *src_global = SageInterface::getGlobalScope(target_func);
   ROSE_ASSERT(src_global != NULL);
-
-  SgGlobal *definition_global = SageInterface::getGlobalScope(scope);
-  ASSERT_not_null(definition_global);
-  const bool separate_outputs = definition_global != src_global;
-  ROSE_ASSERT(separate_outputs || scope == src_global);
+  ROSE_ASSERT(scope == src_global);
 
   // Make sure this is a defining function
   ROSE_ASSERT(func->get_definition() != NULL);
@@ -2320,16 +1704,9 @@ Outliner::insert(SgFunctionDeclaration *func, SgScopeStatement *scope,
     ROSE_ABORT();
   }
 
-  SageInterface::DeferredTransformation headerFileTransformation;
-
-  FuncDeclList_t friendFunctionPrototypeList;
-
-  // Insert all necessary 'friend' declarations. This step will not build
-  // symbols for the symbol table (although the build functions will they are
-  // removed in the insertFriendDecls() function).
-
-  headerFileTransformation =
-      insertFriendDecls(func, src_global, friendFunctionPrototypeList);
+  // Insert all necessary 'friend' declarations.
+  FuncDeclList_t friendFunctionPrototypeList =
+      insertFriendDecls(func, src_global);
   SgFunctionDeclaration *sourceFileFunctionPrototype = NULL;
 
   // insert a pointer to function declaration if use_dlopen is true
@@ -2365,10 +1742,8 @@ Outliner::insert(SgFunctionDeclaration *func, SgScopeStatement *scope,
         var_name, buildPointerType(ftype), NULL, insertion_scope);
     SageInterface::insertStatementBefore(insertion_anchor, ptofunc);
   }
-  // This is done in the original file (does not effect the separate file if
-  // we outline the function there) Insert a single, global prototype (i.e., a
-  // first non-defining declaration), which specifies the linkage property of
-  // 'func'. insertGlobalPrototype (func, protos, src_global, target_func);
+  // Insert a single, global prototype (i.e., a first non-defining declaration),
+  // which specifies the linkage property of 'func'.
 
   sourceFileFunctionPrototype = insertGlobalPrototype(
       func, friendFunctionPrototypeList, src_global, target_func);
@@ -2383,7 +1758,6 @@ Outliner::insert(SgFunctionDeclaration *func, SgScopeStatement *scope,
           ? isSgFunctionSymbol(
                 source_first_nondef->get_symbol_from_symbol_table())
           : NULL;
-  SgFunctionDeclaration *expected_definition = separate_outputs ? NULL : func;
   if (sourceFileFunctionPrototype == NULL || source_first_nondef == NULL ||
       source_first_nondef->get_firstNondefiningDeclaration() !=
           source_first_nondef ||
@@ -2392,9 +1766,8 @@ Outliner::insert(SgFunctionDeclaration *func, SgScopeStatement *scope,
       sourceFileFunctionPrototypeSymbol == NULL ||
       sourceFileFunctionPrototypeSymbol->get_declaration() !=
           source_first_nondef ||
-      sourceFileFunctionPrototype->get_definingDeclaration() !=
-          expected_definition ||
-      source_first_nondef->get_definingDeclaration() != expected_definition) {
+      sourceFileFunctionPrototype->get_definingDeclaration() != func ||
+      source_first_nondef->get_definingDeclaration() != func) {
     fprintf(
         stderr,
         "REX_OUTLINER_INVARIANT[source-prototype-chain]: "
@@ -2416,7 +1789,7 @@ Outliner::insert(SgFunctionDeclaration *func, SgScopeStatement *scope,
         static_cast<void *>(source_first_nondef != NULL
                                 ? source_first_nondef->get_definingDeclaration()
                                 : NULL),
-        static_cast<void *>(expected_definition));
+        static_cast<void *>(func));
     ROSE_ABORT();
   }
   const SgDeclarationStatementPtrList &source_declarations =
@@ -2435,191 +1808,28 @@ Outliner::insert(SgFunctionDeclaration *func, SgScopeStatement *scope,
             source_first_nondef->get_name().str());
     ROSE_ABORT();
   }
-  source_call_declaration = source_first_nondef;
-
-  // This is the outlined function prototype that is put into the separate file
-  // (when outlining is done to a separate file).
-  SgFunctionDeclaration *outlinedFileFunctionPrototype = NULL;
-  if (separate_outputs) {
-
-    // Build a function prototype and insert it first (will be at the top of the
-    // generated file).
-    // For template outlined functions we must build a matching template
-    // prototype, otherwise wiring defining/nondefining will assert due to a
-    // cross-variant definingDeclaration edge.
-    SgFunctionDeclaration *destination_canonical =
-        findExactCanonicalDeclarationInScope(
-            func, headerFileTransformation.targetFriends, scope);
-    if (destination_canonical == NULL) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[generated-prototype-canonical]: "
-              "outlined definition=%p name=%s has no exact canonical "
-              "declaration in destination scope=%p\n",
-              static_cast<void *>(func), func->get_name().str(),
-              static_cast<void *>(scope));
-      ROSE_ABORT();
-    }
-    outlinedFileFunctionPrototype = generatePrototype(
-        func,
-        SageBuilder::function_declaration_ownership::
-            sourceLexicalCanonicalReplacementAtTop(scope,
-                                                   destination_canonical),
-        scope, false, PrototypeDefinitionPolicy::preserveSameOutputFamily,
-        PrototypeFamilyPolicy::canonicalReplacement);
-    ROSE_ASSERT(outlinedFileFunctionPrototype != NULL);
-
-    // Inherit defining function's inline property: avoid linking error when
-    // linking multiple .lib files with the outlined functions
-    if (func->get_functionModifier().isInline())
-      outlinedFileFunctionPrototype->get_functionModifier().setInline();
-
-    bool includingCompilerGenerated = false;
-    SgStatement *firstStatement =
-        SageInterface::getFirstStatement(scope, includingCompilerGenerated);
-    ROSE_ASSERT(firstStatement != NULL);
-    if (firstStatement != NULL) {
-      // DQ (3/17/2021): When using the token-based unparsing we need to set
-      // this so that the surrounding whitespace will be unparsed from the AST,
-      // instead of the token stream.
-      firstStatement->set_containsTransformationToSurroundingWhitespace(true);
-    }
-    ROSE_ASSERT(outlinedFileFunctionPrototype->get_parent() == scope);
-    ROSE_ASSERT(scope->getDeclarationList().front() ==
-                outlinedFileFunctionPrototype);
-    // DQ (3/17/2021): When using the token-based unparsing we need to set this
-    // so that the surrounding whitespace will be unparsed from the AST, instead
-    // of the token stream.
-    outlinedFileFunctionPrototype
-        ->set_containsTransformationToSurroundingWhitespace(true);
-    ROSE_ASSERT(
-        outlinedFileFunctionPrototype->get_parameterList()->get_parent() !=
-        NULL);
-
-    ROSE_ASSERT(func->get_parameterList()->get_parent() != NULL);
-
-    SgFunctionParameterList *functionParameterList =
-        outlinedFileFunctionPrototype->get_parameterList();
-    ROSE_ASSERT(functionParameterList->get_parent() != NULL);
-
-    headerFileTransformation.targetFriends.push_back(
-        outlinedFileFunctionPrototype);
-
-    // The typed canonical-replacement builder publishes the destination
-    // prototype, its declaration family, and its exact symbol atomically.
-    SgFunctionSymbol *outlinedFileFunctionPrototypeSymbol = isSgFunctionSymbol(
-        outlinedFileFunctionPrototype->get_symbol_from_symbol_table());
-    if (outlinedFileFunctionPrototypeSymbol == NULL ||
-        outlinedFileFunctionPrototypeSymbol->get_symbol_basis() !=
-            outlinedFileFunctionPrototype ||
-        outlinedFileFunctionPrototype->get_firstNondefiningDeclaration() !=
-            outlinedFileFunctionPrototype ||
-        outlinedFileFunctionPrototype->get_definingDeclaration() != func ||
-        func->get_firstNondefiningDeclaration() !=
-            outlinedFileFunctionPrototype ||
-        destination_canonical->get_firstNondefiningDeclaration() !=
-            outlinedFileFunctionPrototype ||
-        outlinedFileFunctionPrototype->get_parent() != scope ||
-        outlinedFileFunctionPrototype->get_scope() != scope) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[generated-prototype-canonical]: "
-              "prototype=%p symbol=%p basis=%p definition=%p "
-              "definition-canonical=%p prior=%p prior-canonical=%p scope=%p "
-              "parent=%p did not publish one exact destination declaration "
-              "family\n",
-              static_cast<void *>(outlinedFileFunctionPrototype),
-              static_cast<void *>(outlinedFileFunctionPrototypeSymbol),
-              static_cast<void *>(
-                  outlinedFileFunctionPrototypeSymbol != NULL
-                      ? outlinedFileFunctionPrototypeSymbol->get_symbol_basis()
-                      : NULL),
-              static_cast<void *>(
-                  outlinedFileFunctionPrototype->get_definingDeclaration()),
-              static_cast<void *>(func->get_firstNondefiningDeclaration()),
-              static_cast<void *>(destination_canonical),
-              static_cast<void *>(
-                  destination_canonical->get_firstNondefiningDeclaration()),
-              static_cast<void *>(scope),
-              static_cast<void *>(outlinedFileFunctionPrototype->get_parent()));
-      ROSE_ABORT();
-    }
-
-    Sg_File_Info *published_prototype_info =
-        outlinedFileFunctionPrototype->get_file_info();
-    if (published_prototype_info == NULL ||
-        published_prototype_info->get_physical_file_id() !=
-            enclosingSourceFileId ||
-        !published_prototype_info->isTransformation() ||
-        published_prototype_info->isCompilerGenerated() ||
-        !published_prototype_info->isOutputInCodeGeneration()) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[generated-prototype-ownership]: "
-              "prototype=%p expected-physical=%d actual-file='%s' "
-              "actual-physical=%d transformation=%d "
-              "compiler-generated=%d output=%d\n",
-              static_cast<void *>(outlinedFileFunctionPrototype),
-              enclosingSourceFileId,
-              published_prototype_info == NULL
-                  ? "<null>"
-                  : published_prototype_info->get_filenameString().c_str(),
-              published_prototype_info == NULL
-                  ? -1
-                  : published_prototype_info->get_physical_file_id(),
-              published_prototype_info != NULL &&
-                  published_prototype_info->isTransformation(),
-              published_prototype_info != NULL &&
-                  published_prototype_info->isCompilerGenerated(),
-              published_prototype_info != NULL &&
-                  published_prototype_info->isOutputInCodeGeneration());
-      ROSE_ABORT();
-    }
-
-    // Make sure that internal referneces are to the same file (else the symbol
-    // table information will not be consistant).
-    ROSE_ASSERT(func->get_firstNondefiningDeclaration() != NULL);
-    ROSE_ASSERT(SageInterface::getEnclosingSourceFile(func) ==
-                SageInterface::getEnclosingSourceFile(
-                    func->get_firstNondefiningDeclaration()));
-    ROSE_ASSERT(SageInterface::getEnclosingSourceFile(func->get_scope()) ==
-                SageInterface::getEnclosingSourceFile(
-                    func->get_firstNondefiningDeclaration()));
-  } else {
-    {
-      // Since the outlined function has been kept in the same file we can have
-      // a pointer to the defining declaration.
-      if (sourceFileFunctionPrototype == NULL ||
-          sourceFileFunctionPrototype->get_definingDeclaration() != func ||
-          func->get_firstNondefiningDeclaration() !=
-              sourceFileFunctionPrototype->get_firstNondefiningDeclaration()) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[source-prototype-chain]: in-file "
-                "prototype=%p definition=%p canonical=%p did not retain "
-                "the exact builder-published declaration family\n",
-                static_cast<void *>(sourceFileFunctionPrototype),
-                static_cast<void *>(
-                    sourceFileFunctionPrototype != NULL
-                        ? sourceFileFunctionPrototype->get_definingDeclaration()
-                        : NULL),
-                static_cast<void *>(func->get_firstNondefiningDeclaration()));
-        ROSE_ABORT();
-      }
-    }
+  if (sourceFileFunctionPrototype == NULL ||
+      sourceFileFunctionPrototype->get_definingDeclaration() != func ||
+      func->get_firstNondefiningDeclaration() !=
+          sourceFileFunctionPrototype->get_firstNondefiningDeclaration()) {
+    fprintf(stderr,
+            "REX_OUTLINER_INVARIANT[source-prototype-chain]: in-file "
+            "prototype=%p definition=%p canonical=%p did not retain "
+            "the exact builder-published declaration family\n",
+            static_cast<void *>(sourceFileFunctionPrototype),
+            static_cast<void *>(
+                sourceFileFunctionPrototype != NULL
+                    ? sourceFileFunctionPrototype->get_definingDeclaration()
+                    : NULL),
+            static_cast<void *>(func->get_firstNondefiningDeclaration()));
+    ROSE_ABORT();
   }
 
   ROSE_ASSERT(func->get_definition()->get_body()->get_parent() ==
               func->get_definition());
   ROSE_ASSERT(func->get_firstNondefiningDeclaration() != NULL);
 
-  if (source_call_declaration == NULL) {
-    fprintf(stderr,
-            "REX_OUTLINER_INVARIANT[source-call-declaration]: outlined "
-            "function=%p name=%s produced no exact source-visible call "
-            "declaration\n",
-            static_cast<void *>(func), func->get_name().str());
-    ROSE_ABORT();
-  }
-
-  return headerFileTransformation;
-
+  return source_first_nondef;
 } // end Outliner::insert()
 
 // eof

@@ -256,13 +256,10 @@ struct Result {
   //! A call statement to invoke the outlined function.
   SgStatement *call_ = nullptr;
 
-  SageInterface::DeferredTransformation deferredTransformation;
-
   ROSE_DLL_API Result(void); //! Sets all fields to 0
 
   ROSE_DLL_API
-  Result(SgFunctionDeclaration *, SgStatement *,
-         SageInterface::DeferredTransformation deferredTransformation);
+  Result(SgFunctionDeclaration *, SgStatement *);
 
   ROSE_DLL_API Result(const Result &);   //! Copy constructor.
   ROSE_DLL_API ~Result(void) = default;  //! Shallow; does not delete fields.
@@ -614,17 +611,9 @@ ROSE_DLL_API std::string generatePackingStatements(
  *  information is used to insert the prototypes into the correct places in the
  *  AST.
  */
-// DQ (11/19/2020): DeferredTransformation support was moved to the
-// SageInterface namespace to support more general usage. DQ (8/15/2019): Adding
-// support to defer the transformations to header files. ROSE_DLL_API void
-// insert (SgFunctionDeclaration* func, SgGlobal* scope, SgBasicBlock*
-// target_outlined_code ) ROSE_DLL_API DeferredTransformation insert
-// (SgFunctionDeclaration* func, SgGlobal* scope, SgBasicBlock* outlining_target
-// );
-ROSE_DLL_API SageInterface::DeferredTransformation
-insert(SgFunctionDeclaration *func, SgScopeStatement *scope,
-       SgBasicBlock *outlining_target,
-       SgFunctionDeclaration *&source_call_declaration);
+ROSE_DLL_API SgFunctionDeclaration *insert(SgFunctionDeclaration *func,
+                                           SgScopeStatement *scope,
+                                           SgBasicBlock *outlining_target);
 
 /*!
  *  \brief Generates a function call parameter list using a set of symbols

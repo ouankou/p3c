@@ -232,7 +232,7 @@ int main(int argc, char **argv) {
 
   SgFunctionDeclaration *function = source.compute->get_declaration();
   SgStatement *statement = sourceGlobal->get_declarations().front();
-  Outliner::Result result(function, statement, {});
+  Outliner::Result result(function, statement);
   Outliner::Result copiedResult(result);
   if (copiedResult.decl_ != function || copiedResult.call_ != statement) {
     fail("copying an outlining result lost its exact function or call");
