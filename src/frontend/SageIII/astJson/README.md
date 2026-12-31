@@ -752,6 +752,9 @@ The format requires `expansion_is_modified` on macro expansion expressions. This
 boolean preserves whether the typed expansion has changed since its source
 spelling was bound. Construction flags are not used to infer this state. The
 reader rejects missing or non-boolean values before allocating the macro node.
+The boolean `uses_temporary_macro` tells that a macro in the expansion is
+defined inside of a function or class, or has another definition, or none, at
+the end of the file, so that other functions can't use its name.
 
 The lexical tokens of UDL calls are SgCxxLiteralTokenList and SgCxxLiteralToken
 nodes. Tokens require token_kind (numeric, character, or string) and nonempty

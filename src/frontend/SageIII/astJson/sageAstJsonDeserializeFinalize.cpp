@@ -3448,6 +3448,7 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
             "AST JSON macro expansion lacks an exact owned expression");
       }
       (void)record.properties.requiredBool("expansion_is_modified");
+      (void)record.properties.requiredBool("uses_temporary_macro");
     } else if (record.kind == "SgStaticAssertionDeclaration") {
       const uint64_t condition_id =
           requiredSingleEdgeTarget(record, "condition");
@@ -10408,6 +10409,8 @@ static void constructRecordedNodes(
         const bool modified =
             record.properties.requiredBool("expansion_is_modified");
         auto *macro = new SgMacroExpansionExp(spelling, expanded, modified);
+        macro->set_uses_temporary_macro(
+            record.properties.requiredBool("uses_temporary_macro"));
         publish_delayed_node(record, std::move(positions), macro);
       } else if (const auto *input =
                      std::get_if<AssignmentInput>(&pending.input)) {
