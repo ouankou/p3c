@@ -1426,81 +1426,39 @@ std::string getRequestedMapperIdentifier(const SgOmpClause *motion_clause) {
   failMapperLoweringIdentity("mapper motion clause is neither to nor from");
 }
 
+// The map type of a mapper's item: data is copied only in the directions that
+// both the clause that uses the mapper and the mapper have (map-type decay).
 SgOmpClause::omp_map_operator_enum
 decayMapperMapOperator(SgOmpClause::omp_map_operator_enum use_op,
                        SgOmpClause::omp_map_operator_enum mapper_item_op) {
-  const SgOmpClause::omp_map_operator_enum normalized_use =
-      normalizeMapperMapOperator(use_op);
-  const SgOmpClause::omp_map_operator_enum normalized_item =
-      normalizeMapperMapOperator(mapper_item_op);
+  use_op = normalizeMapperMapOperator(use_op);
+  mapper_item_op = normalizeMapperMapOperator(mapper_item_op);
 
-  switch (normalized_use) {
-  case SgOmpClause::e_omp_map_alloc:
-    return normalized_item;
-  case SgOmpClause::e_omp_map_to:
-    switch (normalized_item) {
-    case SgOmpClause::e_omp_map_alloc:
-      return SgOmpClause::e_omp_map_alloc;
-    case SgOmpClause::e_omp_map_to:
-    case SgOmpClause::e_omp_map_from:
-    case SgOmpClause::e_omp_map_tofrom:
-      return SgOmpClause::e_omp_map_to;
-    case SgOmpClause::e_omp_map_release:
-      return SgOmpClause::e_omp_map_release;
-    case SgOmpClause::e_omp_map_delete:
-      return SgOmpClause::e_omp_map_delete;
-    default:
-      break;
-    }
-    break;
-  case SgOmpClause::e_omp_map_from:
-    switch (normalized_item) {
-    case SgOmpClause::e_omp_map_alloc:
-      return SgOmpClause::e_omp_map_alloc;
-    case SgOmpClause::e_omp_map_to:
-    case SgOmpClause::e_omp_map_from:
-    case SgOmpClause::e_omp_map_tofrom:
-      return SgOmpClause::e_omp_map_from;
-    case SgOmpClause::e_omp_map_release:
-      return SgOmpClause::e_omp_map_release;
-    case SgOmpClause::e_omp_map_delete:
-      return SgOmpClause::e_omp_map_delete;
-    default:
-      break;
-    }
-    break;
-  case SgOmpClause::e_omp_map_tofrom:
-    switch (normalized_item) {
-    case SgOmpClause::e_omp_map_alloc:
-      return SgOmpClause::e_omp_map_alloc;
-    case SgOmpClause::e_omp_map_to:
-    case SgOmpClause::e_omp_map_from:
-    case SgOmpClause::e_omp_map_tofrom:
-      return SgOmpClause::e_omp_map_tofrom;
-    case SgOmpClause::e_omp_map_release:
-      return SgOmpClause::e_omp_map_release;
-    case SgOmpClause::e_omp_map_delete:
-      return SgOmpClause::e_omp_map_delete;
-    default:
-      break;
-    }
-    break;
-  case SgOmpClause::e_omp_map_release:
-    if (normalized_item == SgOmpClause::e_omp_map_delete) {
-      return SgOmpClause::e_omp_map_delete;
-    }
-    return SgOmpClause::e_omp_map_release;
-  case SgOmpClause::e_omp_map_delete:
-    return SgOmpClause::e_omp_map_delete;
-  default:
-    break;
-  }
+  for (const auto op :
+       {SgOmpClause::e_omp_map_delete, SgOmpClause::e_omp_map_release})
+    if (use_op == op || mapper_item_op == op)
+      return op;
 
-  MLOG_ERROR_CXX("ompLowering")
-      << "Unsupported mapper map-type decay for use operator "
-      << static_cast<int>(use_op) << " and mapper operator "
-      << static_cast<int>(mapper_item_op);
-  ROSE_ABORT();
+  const auto directions = [](SgOmpClause::omp_map_operator_enum op) {
+    switch (op) {
+    case SgOmpClause::e_omp_map_alloc:
+      return 0;
+    case SgOmpClause::e_omp_map_to:
+      return 1;
+    case SgOmpClause::e_omp_map_from:
+      return 2;
+    case SgOmpClause::e_omp_map_tofrom:
+      return 3;
+    default:
+      MLOG_ERROR_CXX("ompLowering")
+          << "Unsupported map type of a mapper " << static_cast<int>(op);
+      ROSE_ABORT();
+    }
+  };
+  const SgOmpClause::omp_map_operator_enum results[] = {
+      SgOmpClause::e_omp_map_alloc, SgOmpClause::e_omp_map_to,
+      SgOmpClause::e_omp_map_from, SgOmpClause::e_omp_map_tofrom};
+  return results[directions(use_op) & directions(mapper_item_op)];
 }
 
 int buildRuntimeMapTypeFlags(SgOmpClause::omp_map_operator_enum op,
