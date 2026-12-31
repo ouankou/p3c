@@ -9,6 +9,11 @@
 #define PLUS +
 #define EMPTY
 #define PRIVATE private(a)
+#define TWICE(x) (2 * (x))
+#define NAMES(x, y) x, y
+#define RANGE(array, count) array[0 : count]
+#define CLAUSE(kind, ...) kind(__VA_ARGS__)
+#define LINE __LINE__
 
 void lists(int count) {
   int a = 1, b = 2, c = 3;
@@ -33,6 +38,12 @@ void lists(int count) {
 // #pragma omp parallel private(a) shared(b)
 #pragma omp parallel PRIVATE shared(b)
   a = b;
+// #pragma omp parallel private(NAMES(a, b),c)
+#pragma omp parallel private(NAMES(a, b), c)
+  a = b = c = 1;
+// #pragma omp parallel private(a,b) shared(c)
+#pragma omp parallel CLAUSE(private, a, b) CLAUSE(shared, c)
+  a = b = c;
 }
 
 void expressions(int *values, int count) {
@@ -58,5 +69,14 @@ void expressions(int *values, int count) {
   values[0] = a;
 // #pragma omp task depend(in : LIST) depend(out : SECTION) priority(THREADS)
 #pragma omp task depend(in : LIST) depend(out : SECTION) priority(THREADS)
+  ;
+// #pragma omp parallel num_threads(TWICE(count)) if(TWICE(THREADS) > count)
+#pragma omp parallel num_threads(TWICE(count)) if (TWICE(THREADS) > count)
+  ;
+// #pragma omp target map(tofrom : RANGE(values, TWICE(count)))
+#pragma omp target map(tofrom : RANGE(values, TWICE(count)))
+  values[0] = a;
+// #pragma omp parallel num_threads(80) if(count > 80)
+#pragma omp parallel num_threads(LINE) if (count > __LINE__)
   ;
 }

@@ -62,6 +62,15 @@ unset(_rex_openacc_test)
 unset(_rex_openacc_language)
 unset(_rex_openacc_standard)
 add_test(
+  NAME OpenACC_rex_macros
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND $<TARGET_FILE:rex_openacc_expressions_translator>
+    ${_rex_openacc_flags}
+    -c
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_openacc_macros.c)
+set_tests_properties(OpenACC_rex_macros
+  PROPERTIES LABELS "OpenACC;rex;typed")
+add_test(
   NAME OpenACC_rex_three_way_comparisons
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
   COMMAND $<TARGET_FILE:rex_openacc_expressions_translator>

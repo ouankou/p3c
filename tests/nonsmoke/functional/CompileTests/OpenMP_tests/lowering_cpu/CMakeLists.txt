@@ -92,6 +92,8 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_negative_strides.c
     rex_omp_lowering_pointer_loops.c
     rex_omp_lowering_pointer_loops.cpp
+    rex_omp_lowering_macro_calls.c
+    rex_omp_lowering_macro_calls.cpp
     rex_omp_lowering_moved_names.cpp
     rex_omp_lowering_masked_scope.cpp
     rex_omp_lowering_member_index_types.cpp
@@ -217,6 +219,7 @@ set(OMP_LOWERING_CPU_TOKEN_CASES
     rex_omp_lowering_device_mappers.c
     rex_omp_lowering_declared_enums.c
     rex_omp_lowering_declared_enums.cpp
+    rex_omp_lowering_macro_calls.c
     rex_omp_lowering_pragma_operator.c
     rex_omp_lowering_target_variables.cpp
     rex_omp_lowering_template_parameters.cpp
