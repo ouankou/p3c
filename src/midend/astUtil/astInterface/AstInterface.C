@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <charconv>
 #include <limits>
+#include <optional>
 
 #include <iostream>
 
@@ -3699,7 +3700,10 @@ AstNodeType AstInterface::GetBaseType(const AstNodeType &t) {
 }
 
 namespace {
-std::string astInterfaceSemanticTypeName(SgType *type, bool use_global_name) {
+// The name that annotations can use for a type.  Function types, arrays and
+// other composed types have none.
+std::optional<std::string> astInterfaceSemanticTypeName(SgType *type,
+                                                        bool use_global_name) {
   ASSERT_not_null(type);
 
   if (SgNamedType *named_type = isSgNamedType(type)) {
@@ -3740,20 +3744,23 @@ std::string astInterfaceSemanticTypeName(SgType *type, bool use_global_name) {
     }
     return name;
   }
+  const auto surround =
+      [use_global_name](
+          const std::string &before, SgType *base,
+          const std::string &after) -> std::optional<std::string> {
+    const auto name = astInterfaceSemanticTypeName(base, use_global_name);
+    if (!name)
+      return std::nullopt;
+    return before + *name + after;
+  };
   if (SgReferenceType *reference_type = isSgReferenceType(type)) {
-    return astInterfaceSemanticTypeName(reference_type->get_base_type(),
-                                        use_global_name) +
-           "&";
+    return surround("", reference_type->get_base_type(), "&");
   }
   if (SgRvalueReferenceType *reference_type = isSgRvalueReferenceType(type)) {
-    return astInterfaceSemanticTypeName(reference_type->get_base_type(),
-                                        use_global_name) +
-           "&&";
+    return surround("", reference_type->get_base_type(), "&&");
   }
   if (SgPointerType *pointer_type = isSgPointerType(type)) {
-    return astInterfaceSemanticTypeName(pointer_type->get_base_type(),
-                                        use_global_name) +
-           "*";
+    return surround("", pointer_type->get_base_type(), "*");
   }
   if (SgModifierType *modifier_type = isSgModifierType(type)) {
     const SgTypeModifier &modifier = modifier_type->get_typeModifier();
@@ -3767,8 +3774,7 @@ std::string astInterfaceSemanticTypeName(SgType *type, bool use_global_name) {
     if (modifier.isRestrict()) {
       result += "restrict ";
     }
-    return result + astInterfaceSemanticTypeName(modifier_type->get_base_type(),
-                                                 use_global_name);
+    return surround(result, modifier_type->get_base_type(), "");
   }
 
   switch (type->variant()) {
@@ -3855,19 +3861,18 @@ std::string astInterfaceSemanticTypeName(SgType *type, bool use_global_name) {
   case T_COMPLEX: {
     SgTypeComplex *complex_type = isSgTypeComplex(type);
     ASSERT_not_null(complex_type);
-    return astInterfaceSemanticTypeName(complex_type->get_base_type(),
-                                        use_global_name) +
-           " _Complex";
+    return surround("", complex_type->get_base_type(), " _Complex");
   }
   default:
-    fprintf(stderr,
-            "REX_AST_INVARIANT[ast-interface-type-name]: type=%s requires a "
-            "typed semantic operation, not a reconstructed name\n",
-            type->class_name().c_str());
-    ROSE_ABORT();
+    return std::nullopt;
   }
 }
 } // namespace
+
+bool AstInterface::HasTypeName(const AstNodeType &t) {
+  return astInterfaceSemanticTypeName(AstNodeTypeImpl(t).get_ptr(), false)
+      .has_value();
+}
 
 void AstInterfaceImpl::GetTypeInfo(SgType *t, std::string *tname,
                                    std::string *stripname,
@@ -3883,8 +3888,15 @@ void AstInterfaceImpl::GetTypeInfo(SgType *t, std::string *tname,
       return;
     }
   }
-  std::string typeName = astInterfaceSemanticTypeName(t, use_global_name);
-  std::string r1 = ::StripGlobalQualifier(typeName);
+  const auto typeName = astInterfaceSemanticTypeName(t, use_global_name);
+  if (!typeName) {
+    fprintf(stderr,
+            "REX_AST_INVARIANT[ast-interface-type-name]: type=%s requires a "
+            "typed semantic operation, not a reconstructed name\n",
+            t->class_name().c_str());
+    ROSE_ABORT();
+  }
+  std::string r1 = ::StripGlobalQualifier(*typeName);
   std::string result = "";
   for (size_t i = 0; i < r1.size(); ++i) {
     if (r1[i] == '[' || r1[i] == ']' || r1[i] == '{' || r1[i] == '}' ||

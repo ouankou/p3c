@@ -485,6 +485,8 @@ public:
                           std::string *stripname = 0,
                           bool use_global_unique_name = false);
   static AstNodeType GetBaseType(const AstNodeType &t1);
+  //! Whether GetTypeName and annotations have a name for the type
+  static bool HasTypeName(const AstNodeType &t);
   static std::string GetTypeName(const AstNodeType &t) {
     std::string r;
     GetTypeInfo(t, &r);

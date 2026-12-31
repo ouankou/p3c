@@ -89,6 +89,39 @@ static bool operations() {
   return sum == 13 && index == 2 && assigned == thrice;
 }
 
+static int apply(function call, int value) { return call(value); }
+static int apply_name(int (&call)(int), int value) { return call(value); }
+static int apply_member(Counter &object, int (Counter::*member)(int),
+                        int value) {
+  return (object.*member)(value);
+}
+template <typename T> static T apply_template(T (*call)(T), T value) {
+  return call(value);
+}
+static void set(int (*call)(int), int &result) { result = call(2); }
+static void fill(int (&values)[2], int (*rows)[2]) {
+  values[1] = 5;
+  rows[1][0] = 7;
+}
+
+// The parameters are functions and arrays.
+static bool parameters() {
+  Counter one = {1};
+  int values[2] = {}, rows[2][2] = {};
+  int result = 0, sum = 0;
+#pragma rose_outline
+  {
+    sum += apply(twice, 1);
+    sum += apply_name(thrice, 1);
+    sum += apply_member(one, &Counter::add, 1);
+    sum += apply_template(twice, 1);
+    set(thrice, result);
+    fill(values, rows);
+  }
+  return sum == 9 && one.value == 2 && result == 6 && values[1] == 5 &&
+         rows[1][0] == 7;
+}
+
 static int calls;
 static void call() { ++calls; }
 
@@ -99,7 +132,7 @@ static bool without_variables() {
 }
 
 int main() {
-  return names() && elements() && members() && operations() &&
+  return names() && elements() && members() && operations() && parameters() &&
                  without_variables()
              ? 0
              : 1;
