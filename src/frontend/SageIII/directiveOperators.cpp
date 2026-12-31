@@ -24,6 +24,11 @@ using Surface = DirectiveOperators::Surface;
   ROSE_ABORT();
 }
 
+[[noreturn]] void failCall(const std::string &message) {
+  std::cerr << "REX_OMP_AST_INVARIANT[overloaded-call]: " << message << '\n';
+  ROSE_ABORT();
+}
+
 const char *functionName(Surface surface) {
   switch (surface) {
   case SgFunctionCallExp::e_prefix_plus:
@@ -183,11 +188,12 @@ bool areAllPossible(const ArgumentConversions &conversions) {
 }
 
 // Nothing if the function doesn't take the operands. For a template, the
-// conversions are those of the best instance.
+// conversions are those of the best instance. The block is the one that
+// declares the function, or null.
 std::optional<ArgumentConversions>
 conversionsTo(const DirectiveNames::OperatorFunction &candidate,
               Surface surface, const CallArguments &operands,
-              const DirectiveNames &names) {
+              const DirectiveNames &names, SgScopeStatement *block = nullptr) {
   SgFunctionDeclaration *function = candidate.symbol->get_declaration();
   ArgumentConversions conversions;
   if (candidate.definition != nullptr)
@@ -203,7 +209,7 @@ conversionsTo(const DirectiveNames::OperatorFunction &candidate,
   if (isPostfix(surface))
     arguments.push_back(CallArgument::zero());
   const std::optional<SgTypePtrList> parameters =
-      parametersForArguments(function, arguments, names, nullptr);
+      parametersForArguments(function, arguments, names, block);
   if (!parameters)
     return std::nullopt;
   for (size_t index = 0; index < count; ++index)
@@ -376,7 +382,9 @@ const Candidate *bestOf(const Candidates &candidates) {
 // Why there is no best function
 std::string problemOf(const Candidates &candidates, const std::string &name) {
   if (candidates.functions.empty())
-    return "'" + name + "' is a function template";
+    return candidates.templates.empty()
+               ? "no function '" + name + "' takes the arguments"
+               : "'" + name + "' is a function template";
   if (!candidates.templates.empty())
     return "an instance of the function template '" + name +
            "' can be better than the other functions";
@@ -605,4 +613,51 @@ SgExpression *DirectiveOperators::buildArrowBase(SgExpression *object) const {
       fail("the object has no 'operator->'");
   }
   return object;
+}
+
+SgFunctionSymbol *DirectiveOperators::selectFunction(
+    const DirectiveNames::CalledFunctions &called, const CallArgument *object,
+    const SgExprListExp &arguments) const {
+  const DirectiveNames::Functions &functions = called.functions;
+  const std::string name = functions.front()->get_name().getString();
+  CallArguments operands;
+  for (SgExpression *argument : arguments.get_expressions()) {
+    if (Rose::AST::isDependentType(argument->get_type()))
+      failCall("p3c can't choose the function '" + name +
+               "' for arguments that depend on a template");
+    operands.emplace_back(argument);
+  }
+  // All are members of a class or none is. Those of base classes that a using
+  // declaration names count as members of the object's class.
+  SgClassDefinition *definition = nullptr;
+  if (isSgMemberFunctionSymbol(functions.front()) != nullptr) {
+    SgType *type = object != nullptr ? valueType(object->type) : nullptr;
+    if (auto *class_type = isSgClassType(type))
+      definition = isSgClassDeclaration(
+                       class_type->get_declaration()->get_definingDeclaration())
+                       ->get_definition();
+    else
+      definition = isSgClassDefinition(
+          functions.front()->get_declaration()->get_scope());
+    // Without an object, only a static function can be the right one.
+    operands.insert(operands.begin(),
+                    object != nullptr
+                        ? *object
+                        : CallArgument(SageBuilder::buildReferenceType(
+                              definition->get_declaration()->get_type())));
+  }
+  Candidates candidates;
+  for (SgFunctionSymbol *function : functions) {
+    std::optional<ArgumentConversions> conversions = conversionsTo(
+        {function, definition}, SgFunctionCallExp::e_no_operator_surface,
+        operands, names_, called.block);
+    if (conversions)
+      (isFunctionTemplate(function->get_declaration()) ? candidates.templates
+                                                       : candidates.functions)
+          .push_back(
+              {function, definition != nullptr, std::move(*conversions)});
+  }
+  if (const Candidate *best = bestOf(candidates))
+    return best->function;
+  failCall(problemOf(candidates, name));
 }
