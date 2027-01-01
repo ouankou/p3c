@@ -21,7 +21,7 @@ cp "${specimen}" "${work}/input.c"
   -o "${work}/rex_staging_close_substitution.so"
 
 printf '%s\n' 'REX_STAGING_VICTIM_SENTINEL' >"${work}/victim.c"
-LD_PRELOAD="${work}/rex_staging_close_substitution.so" \
+LD_PRELOAD="${work}/rex_staging_close_substitution.so${LD_PRELOAD:+:${LD_PRELOAD}}" \
 REX_STAGING_SUBSTITUTION_TARGET="${work}/victim.c" \
   "${translator}" -rose:verbose 0 -rose:skipfinalCompileStep \
   -rose:output "${work}/output.c" -c "${work}/input.c" \

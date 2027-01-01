@@ -6291,7 +6291,7 @@ add_test(
   COMMAND ${BASH_EXECUTABLE} -c
     "set -e; name=rex_frontend_pragmas_in_declarations; rm -rf \$name; \
      mkdir \$name; cd \$name; cp ${CMAKE_CURRENT_SOURCE_DIR}/\$name.cpp .; \
-     seq -f 'rex_note %g' 29 > expected; \
+     printf 'rex_note %d\\n' {1..29} > expected; \
      for mode in '' -rose:unparse_tokens -rose:unparseHeaderFiles; do \
        $<TARGET_FILE:testTranslator> -std=c++14 -w -rose:verbose 0 \$mode \$name.cpp -o program; \
        ./program; \
