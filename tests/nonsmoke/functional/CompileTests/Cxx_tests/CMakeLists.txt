@@ -9651,6 +9651,7 @@ foreach(_source
   rex_frontend_partial_specialization_members
   rex_frontend_reference_arguments
   rex_frontend_macro_bodies
+  rex_frontend_macro_constructors
   rex_frontend_variable_template_initializers
   rex_frontend_macro_declaration_groups
   rex_frontend_pragma_attributes
