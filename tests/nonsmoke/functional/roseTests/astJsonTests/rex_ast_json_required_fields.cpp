@@ -11360,7 +11360,7 @@ void requireInlineExpressionListFlags() {
 
 void requireRejectedInlineListOwnership() {
   using namespace Rose::AstJson;
-  PointerMemberTypeSerializationIdentityGuard serialize_members;
+  const TypeIdentityScope identities;
   auto *original = SageBuilder::buildExprListExp(SageBuilder::buildIntVal(7));
   auto *borrowed = original->get_expressions().front();
   original->setAttribute("rex_tool_annotation", new AstIntAttribute(73));
@@ -12783,7 +12783,7 @@ void requireTypeScalarValidationOwnership() {
     ROSE_ASSERT(SgTypeDefault::numberOfNodes() == defaults);
     ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
   }
-  FullTypeSerializationIdentityGuard serialize_arrays;
+  const TypeIdentityScope identities;
   FullTypeDeserializationIdentityGuard deserialize_arrays;
   auto array =
       std::make_unique<SgArrayType>(SageBuilder::buildIntType(), nullptr);
@@ -13269,7 +13269,7 @@ void requireFullTypeDescriptionRejectionOwnership() {
       SageBuilder::buildTypeOfType(value, nullptr));
   auto disagreement = parseJson(rawTypeJson(typeOf.get(), {}));
   disagreement.object["base_type"] = modified;
-  FullTypeSerializationIdentityGuard serialize;
+  const TypeIdentityScope identities;
   std::unique_ptr<SgArrayType> array(new SgArrayType(integer, nullptr));
   const auto first = parseJson(rawTypeJson(array.get(), {}));
   auto second = first;
@@ -15759,7 +15759,7 @@ void requireExternalParameterScopeChildOwnership() {
 
 void requireNestedTypeRejectionOwnership() {
   using namespace Rose::AstJson;
-  FullTypeSerializationIdentityGuard serialize_arrays;
+  const TypeIdentityScope identities;
   FullTypeDeserializationIdentityGuard deserialize_arrays;
   FunctionTypeDeserializationIdentityGuard functions;
   auto *integer = SageBuilder::buildIntType();
@@ -15863,7 +15863,7 @@ void requireSourcePrototypeIdentity() {
   original_arguments.release();
   std::unique_ptr<SgReferenceType, DeleteFixtureAst> original(
       new SgReferenceType(original_function));
-  FullTypeSerializationIdentityGuard serialization;
+  const TypeIdentityScope identities;
   const JsonValue valid = parseJson(rawTypeJson(
       original.get(), {{original_function->get_argument_list(), 1}}));
   ROSE_ASSERT(valid.requiredInt("source_type_identity") > 0);

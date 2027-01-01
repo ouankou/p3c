@@ -978,6 +978,39 @@ void attachPointerMemberJsonIdentity(SgPointerMemberType *type,
                          nextTypeJsonIdentity);
 }
 
+uint64_t typeJsonIdentity(SgType *type) {
+  if (SgArrayType *array = isSgArrayType(type))
+    return semanticArrayJsonIdentity(array);
+  if (SgPointerMemberType *pointer = isSgPointerMemberType(type))
+    return pointerMemberJsonIdentity(pointer);
+  return sourceTypeJsonIdentity(type);
+}
+
+void assignTypeJsonIdentities() {
+  class Visitor : public ROSE_VisitTraversal {
+    void visit(SgNode *node) override {
+      SgType *type = isSgType(node);
+      // The first request stores the type.
+      if (const auto *type_of = isSgTypeOfType(type))
+        type_of->get_base_type();
+      if (isSgArrayType(type) || isSgPointerMemberType(type) ||
+          typeOwnsSourceJsonIdentity(type))
+        typeJsonIdentity(type);
+    }
+  } visitor;
+  // Of the kinds that typeOwnsSourceJsonIdentity() accepts.  Base types of
+  // SgTypeOfType can be new arrays.
+  SgTypeOfType::traverseMemoryPoolNodes(visitor);
+  SgArrayType::traverseMemoryPoolNodes(visitor);
+  SgAutoType::traverseMemoryPoolNodes(visitor);
+  SgModifierType::traverseMemoryPoolNodes(visitor);
+  SgPointerMemberType::traverseMemoryPoolNodes(visitor);
+  SgPointerType::traverseMemoryPoolNodes(visitor);
+  SgReferenceType::traverseMemoryPoolNodes(visitor);
+  SgRvalueReferenceType::traverseMemoryPoolNodes(visitor);
+  SgTypeBitInt::traverseMemoryPoolNodes(visitor);
+}
+
 SgPointerType *buildCachedJsonPointerType(SgType *base) {
   ROSE_ASSERT(base != nullptr);
   if (isSgFunctionType(base) != nullptr) {

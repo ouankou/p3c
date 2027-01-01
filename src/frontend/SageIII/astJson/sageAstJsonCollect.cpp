@@ -9,62 +9,22 @@ static SgFileList *collectionBoundaryProjectFiles = nullptr;
 SgNode *collectionBoundaryRoot = nullptr;
 
 namespace {
-thread_local bool pointerMemberTypeSerializationIdentityActive = false;
-thread_local std::unordered_map<const SgPointerMemberType *, uint64_t>
-    pointerMemberTypeSerializationIdentities;
-thread_local std::unordered_map<uint64_t, const SgPointerMemberType *>
-    pointerMemberTypeSerializationReverseIdentities;
-thread_local bool arrayTypeSerializationIdentityActive = false;
-thread_local std::unordered_map<const SgArrayType *, uint64_t>
-    arrayTypeSerializationIdentities;
-thread_local std::unordered_map<uint64_t, const SgArrayType *>
-    arrayTypeSerializationReverseIdentities;
-thread_local std::unordered_map<uint64_t, const SgType *>
-    sourceTypeSerializationIdentities;
+thread_local TypeIdentities *currentTypeIdentities = nullptr;
+// The types that this thread has added to them
+thread_local std::unordered_set<const SgType *> addedTypeIdentities;
 
-uint64_t
-pointerMemberTypeSerializationIdentity(const SgPointerMemberType *type) {
-  if (!pointerMemberTypeSerializationIdentityActive || type == nullptr) {
-    throw std::runtime_error(
-        "AST JSON pointer-member serialization identity has no active exact "
-        "type graph");
+int64_t identityInDocument(SgType *type) {
+  ROSE_ASSERT(currentTypeIdentities != nullptr);
+  uint64_t identity = type->get_ast_json_type_identity();
+  if (identity == 0) {
+    if (currentTypeIdentities->are_assigned)
+      throw std::runtime_error("AST JSON " + type->class_name() +
+                               " was made while the AST was written");
+    identity = typeJsonIdentity(type);
   }
-  auto found = pointerMemberTypeSerializationIdentities.find(type);
-  if (found != pointerMemberTypeSerializationIdentities.end()) {
-    return found->second;
-  }
-  const uint64_t identity =
-      pointerMemberJsonIdentity(const_cast<SgPointerMemberType *>(type));
-  if (!pointerMemberTypeSerializationIdentities.emplace(type, identity)
-           .second ||
-      !pointerMemberTypeSerializationReverseIdentities.emplace(identity, type)
-           .second) {
-    throw std::runtime_error(
-        "AST JSON pointer-member serialization identity names distinct exact "
-        "types");
-  }
-  return identity;
-}
-
-uint64_t arrayTypeSerializationIdentity(const SgArrayType *type) {
-  if (!arrayTypeSerializationIdentityActive || type == nullptr) {
-    throw std::runtime_error(
-        "AST JSON semantic array serialization identity has no active exact "
-        "array type graph");
-  }
-  auto found = arrayTypeSerializationIdentities.find(type);
-  if (found != arrayTypeSerializationIdentities.end()) {
-    return found->second;
-  }
-  const uint64_t identity =
-      semanticArrayJsonIdentity(const_cast<SgArrayType *>(type));
-  if (!arrayTypeSerializationIdentities.emplace(type, identity).second ||
-      !arrayTypeSerializationReverseIdentities.emplace(identity, type).second) {
-    throw std::runtime_error(
-        "AST JSON semantic array serialization identity names distinct exact "
-        "types");
-  }
-  return identity;
+  if (addedTypeIdentities.insert(type).second)
+    currentTypeIdentities->add(identity, type);
+  return static_cast<int64_t>(identity);
 }
 
 } // namespace
@@ -92,44 +52,30 @@ std::string rawCanonicalSourceIdentityJson(
          "}";
 }
 
-PointerMemberTypeSerializationIdentityGuard::
-    PointerMemberTypeSerializationIdentityGuard() {
-  if (pointerMemberTypeSerializationIdentityActive ||
-      !pointerMemberTypeSerializationIdentities.empty() ||
-      !pointerMemberTypeSerializationReverseIdentities.empty()) {
-    throw std::runtime_error(
-        "AST JSON pointer-member serialization graph is already active");
+void TypeIdentities::add(uint64_t identity, const SgType *type) {
+  if (types_.emplace(identity, type).first->second != type)
+    throw std::runtime_error("AST JSON type identity " +
+                             std::to_string(identity) +
+                             " names distinct exact types");
+}
+
+TypeIdentityScope::TypeIdentityScope() : previous_(currentTypeIdentities) {
+  if (previous_ == nullptr) {
+    owned_ = std::make_unique<TypeIdentities>(false);
+    currentTypeIdentities = owned_.get();
   }
-  pointerMemberTypeSerializationIdentityActive = true;
 }
 
-PointerMemberTypeSerializationIdentityGuard::
-    ~PointerMemberTypeSerializationIdentityGuard() {
-  pointerMemberTypeSerializationIdentities.clear();
-  pointerMemberTypeSerializationReverseIdentities.clear();
-  pointerMemberTypeSerializationIdentityActive = false;
+TypeIdentityScope::TypeIdentityScope(TypeIdentities &identities)
+    : previous_(currentTypeIdentities) {
+  ROSE_ASSERT(previous_ == nullptr || previous_ == &identities);
+  currentTypeIdentities = &identities;
 }
 
-FullTypeSerializationIdentityGuard::FullTypeSerializationIdentityGuard()
-    : owner_(!arrayTypeSerializationIdentityActive) {
-  if (!owner_)
-    return;
-  if (!arrayTypeSerializationIdentities.empty() ||
-      !arrayTypeSerializationReverseIdentities.empty() ||
-      !sourceTypeSerializationIdentities.empty()) {
-    throw std::runtime_error(
-        "AST JSON full type serialization graph has stale identities");
-  }
-  arrayTypeSerializationIdentityActive = true;
-}
-
-FullTypeSerializationIdentityGuard::~FullTypeSerializationIdentityGuard() {
-  if (!owner_)
-    return;
-  arrayTypeSerializationIdentities.clear();
-  arrayTypeSerializationReverseIdentities.clear();
-  sourceTypeSerializationIdentities.clear();
-  arrayTypeSerializationIdentityActive = false;
+TypeIdentityScope::~TypeIdentityScope() {
+  currentTypeIdentities = previous_;
+  if (previous_ == nullptr)
+    addedTypeIdentities.clear();
 }
 
 void validateTemplateParameterContract(const SgTemplateParameter *parameter,
@@ -340,7 +286,7 @@ uint64_t varRefSymbolDeclarationId(
 std::string
 rawTypeJson(SgType *type,
             const std::unordered_map<const SgNode *, uint64_t> &ids) {
-  FullTypeSerializationIdentityGuard identity_guard;
+  const TypeIdentityScope identities;
   std::vector<std::string> fields;
   if (type == nullptr) {
     fields.push_back(rawBoolField("present", false));
@@ -348,20 +294,12 @@ rawTypeJson(SgType *type,
     fields.push_back(rawBoolField("present", true));
     fields.push_back(rawStringField("kind", type->sage_class_name()));
     if (typeOwnsSourceJsonIdentity(type)) {
-      const uint64_t identity = sourceTypeJsonIdentity(type);
-      const auto inserted =
-          sourceTypeSerializationIdentities.emplace(identity, type);
-      if (!inserted.second && inserted.first->second != type)
-        throw std::runtime_error(
-            "AST JSON source type identity names distinct type objects");
-      fields.push_back(rawIntegerField("source_type_identity",
-                                       static_cast<int64_t>(identity)));
+      fields.push_back(
+          rawIntegerField("source_type_identity", identityInDocument(type)));
     }
     if (SgArrayType *semantic_array = isSgArrayType(type)) {
-      fields.push_back(
-          rawIntegerField("semantic_array_identity",
-                          static_cast<int64_t>(
-                              arrayTypeSerializationIdentity(semantic_array))));
+      fields.push_back(rawIntegerField("semantic_array_identity",
+                                       identityInDocument(semantic_array)));
     }
 
     if (auto *transform = isSgUnaryTransformType(type)) {
@@ -416,10 +354,8 @@ rawTypeJson(SgType *type,
                        rawTypeOwnedExpressionRef(constraint, ids));
     } else if (SgPointerMemberType *member_pointer =
                    isSgPointerMemberType(type)) {
-      fields.push_back(rawIntegerField(
-          "pointer_member_identity",
-          static_cast<int64_t>(
-              pointerMemberTypeSerializationIdentity(member_pointer))));
+      fields.push_back(rawIntegerField("pointer_member_identity",
+                                       identityInDocument(member_pointer)));
       fields.push_back(rawBoolField(
           "semantic_canonical",
           SgPointerMemberType::isCanonicalSemanticType(member_pointer)));
