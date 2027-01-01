@@ -1109,8 +1109,10 @@ unset(_name)
 unset(_flags)
 
 # See run_separate_files.sh. Further arguments are options of the outliner.
-function(add_rex_outliner_separate_file_test name tool source compiler)
+function(add_rex_outliner_separate_file_test name tool sources compiler)
   string(MAKE_C_IDENTIFIER ${name} _name)
+  list(TRANSFORM sources PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
+  list(JOIN sources ":" sources)
   add_test(
     NAME ${_name}
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
@@ -1118,8 +1120,8 @@ function(add_rex_outliner_separate_file_test name tool source compiler)
       "set -e; rm -rf ${_name}; mkdir ${_name}; cd ${_name}; \"$@\""
       run
       sh ${CMAKE_CURRENT_SOURCE_DIR}/run_separate_files.sh
-      $<TARGET_FILE:${tool}> ${compiler} $<TARGET_FILE:outlining>
-      ${CMAKE_CURRENT_SOURCE_DIR}/${source} ${ARGN})
+      $<TARGET_FILE:${tool}> ${compiler} $<TARGET_FILE:outlining> ${sources}
+      ${ARGN})
   set_tests_properties(${_name} PROPERTIES LABELS "rex;OUTLINER;AST")
 endfunction()
 
@@ -1277,8 +1279,12 @@ set(_simply_loaded_file_flags
   -rose:outline:copy_orig_file
   -rose:outline:output_path .)
 foreach(_source IN ITEMS
+    rex_outliner_separate_objects.c
+    rex_outliner_separate_objects.cpp
     rex_outliner_separate_statics.c
     rex_outliner_separate_statics.cpp
+    rex_outliner_separate_linkage.cpp
+    rex_outliner_separate_identity.cpp
     rex_outliner_separate_templates.cpp)
   set(_compiler ${CMAKE_CXX_COMPILER})
   if(_source MATCHES "\\.c$")
@@ -1290,6 +1296,13 @@ foreach(_source IN ITEMS
       ${_source_name}_${_mode} outline ${_source} ${_compiler}
       ${_${_mode}_flags})
   endforeach()
+endforeach()
+# Two source files with objects of the same names
+foreach(_mode IN ITEMS file copied_file loaded_file simply_loaded_file)
+  add_rex_outliner_separate_file_test(
+    rex_outliner_separate_names_${_mode} outline
+    "rex_outliner_separate_names.cpp;rex_outliner_separate_other_names.cpp"
+    ${CMAKE_CXX_COMPILER} ${_${_mode}_flags})
 endforeach()
 # The tool that selects statements by their numbers makes such files, too.
 foreach(_mode IN ITEMS file loaded_file)
@@ -1304,39 +1317,68 @@ foreach(_tokens IN ITEMS "" -rose:unparse_tokens)
     rex_outliner_header_code_file${_tokens} outline rex_outliner_header_code.cpp
     ${CMAKE_CXX_COMPILER} -rose:outline:new_file ${_tokens}
     -rose:unparseHeaderFiles -rose:unparseHeaderFilesRootFolder ./headers)
+  add_rex_outliner_separate_file_test(
+    rex_outliner_separate_identity_headers${_tokens} outline
+    rex_outliner_separate_identity.cpp ${CMAKE_CXX_COMPILER}
+    -rose:outline:new_file ${_tokens}
+    -rose:unparseHeaderFiles -rose:unparseHeaderFilesRootFolder ./headers)
 endforeach()
-# Code and objects of headers that a separate file or its source can't have
-set(_class_source rex_outliner_header_code.cpp)
-set(_class_flags -rose:outline:temp_variable)
-set(_class_diagnostic
-  "REX_OUTLINER_UNSUPPORTED[header]: ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_header_code.h:29: code of a class in a header needs -rose:unparseHeaderFiles")
-set(_static_source rex_outliner_header_static_invalid.c)
-set(_static_flags -rose:outline:new_file)
-set(_static_diagnostic
+# What a separate file or its source can't have
+set(_header_class_source rex_outliner_header_code.cpp)
+set(_header_class_flags -rose:outline:temp_variable)
+set(_header_class_diagnostic
+  "REX_OUTLINER_UNSUPPORTED[header]: ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_header_code.h:35: code of a class in a header needs -rose:unparseHeaderFiles")
+set(_header_static_source rex_outliner_header_static_invalid.c)
+set(_header_static_flags -rose:outline:new_file)
+set(_header_static_diagnostic
   "REX_OUTLINER_UNSUPPORTED[static-object]: ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_header_static.h:4: 'calls' belongs to one file only, so a function in a separate file can't use it")
-set(_excluded_source rex_outliner_header_static_invalid.c)
-set(_excluded_flags -rose:outline:new_file -rose:outline:exclude_headers)
-set(_excluded_diagnostic
+set(_header_excluded_source rex_outliner_header_static_invalid.c)
+set(_header_excluded_flags -rose:outline:new_file -rose:outline:exclude_headers)
+set(_header_excluded_diagnostic
   "REX_OUTLINER_UNSUPPORTED[excluded-headers]: a separate file without the program's headers needs -rose:unparseHeaderFiles")
-foreach(_case IN ITEMS class static excluded)
+set(_unnamed_class_source rex_outliner_unnamed_class_invalid.cpp)
+set(_unnamed_class_flags -rose:outline:new_file)
+set(_unnamed_class_diagnostic
+  "REX_OUTLINER_UNSUPPORTED[static-object]: ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_unnamed_class_invalid.cpp:12: 'derived' belongs to one file only, so a function in a separate file can't use it")
+set(_unnamed_member_source rex_outliner_unnamed_member_invalid.cpp)
+set(_unnamed_member_flags -rose:outline:new_file)
+set(_unnamed_member_diagnostic
+  "REX_OUTLINER_UNSUPPORTED[static-object]: ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_unnamed_class.h:7: 'get' belongs to one file only, so a function in a separate file can't use it")
+foreach(_case IN ITEMS header_class header_static header_excluded unnamed_class
+    unnamed_member)
   add_test(
-    NAME rex_outliner_header_${_case}_is_rejected
+    NAME rex_outliner_${_case}_is_rejected
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     COMMAND
       sh -c
       "ulimit -c 0; log=$1; message=$2; shift 2; set +e; \"$@\" >\"$log\" 2>&1; status=$?; set -e; test $status -eq 134; test \"$(grep -Fxc -- \"$message\" \"$log\")\" -eq 1"
       dummy
-      rex_outliner_header_${_case}.log
+      rex_outliner_${_case}.log
       "${_${_case}_diagnostic}"
       $<TARGET_FILE:outline>
       -rose:verbose 0 ${_${_case}_flags}
       ${CMAKE_CURRENT_SOURCE_DIR}/${_${_case}_source})
-  set_tests_properties(rex_outliner_header_${_case}_is_rejected
+  set_tests_properties(rex_outliner_${_case}_is_rejected
     PROPERTIES LABELS "rex;OUTLINER;AST;death")
   unset(_${_case}_source)
   unset(_${_case}_flags)
   unset(_${_case}_diagnostic)
 endforeach()
+# Code of a header that gives the separate file other addresses
+add_test(
+  NAME rex_outliner_header_address_is_reported
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND
+    sh -c
+    "log=$1; header=$2; shift 2; set -e; \"$@\" >\"$log\" 2>&1; for name in 5:after 7:limit; do test \"$(grep -Fxc -- \"Warning: $header:\${name%:*}: a separate file includes this header, too, so '\${name#*:}' has another address there\" \"$log\")\" -eq 1; done"
+    dummy
+    rex_outliner_header_address.log
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_header_address.h
+    $<TARGET_FILE:outline>
+    -rose:verbose 0 -rose:outline:new_file -rose:skipfinalCompileStep
+    -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_header_address.cpp)
+set_tests_properties(rex_outliner_header_address_is_reported
+  PROPERTIES LABELS "rex;OUTLINER;AST")
 unset(_source_name)
 unset(_compiler)
 

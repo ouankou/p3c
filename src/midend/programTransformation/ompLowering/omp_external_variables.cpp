@@ -43,6 +43,11 @@ bool isInline(SgFunctionDeclaration *function) {
          function->get_is_constexpr();
 }
 
+bool isInNamespace(const SgScopeStatement *scope) {
+  return isSgGlobal(scope) != nullptr ||
+         isSgNamespaceDefinitionStatement(scope) != nullptr;
+}
+
 // Can only this file use the variable?  The names of other files can't mean an
 // unnamed type.
 bool belongsToFile(SgVariableDeclaration *declaration) {
@@ -62,6 +67,17 @@ bool isTemplate(SgVariableDeclaration *declaration) {
          !declaration->get_sourceSpelledTemplateHeaders().empty();
 }
 
+// Can constant expressions use the value of the variable?
+//   extern const int extent = 4;  const int list::size = 3;
+bool hasConstantValue(SgVariableDeclaration *declaration) {
+  SgInitializedName *variable = getVariable(declaration);
+  return variable->get_initializer() != nullptr &&
+         !variable->get_needs_code_at_run_time() &&
+         (declaration->get_is_constexpr() ||
+          isReferenceType(variable->get_type()) ||
+          (isConstant(declaration) && isNumber(variable->get_type())));
+}
+
 // Can the file for the device have its own object, or each file define the same
 // one?
 bool everyFileDefines(SgVariableDeclaration *declaration, bool is_device) {
@@ -75,20 +91,9 @@ bool everyFileDefines(SgVariableDeclaration *declaration, bool is_device) {
       declaration->get_specialization() ==
           SgDeclarationStatement::e_specialization)
     return !variable->get_needs_code_at_run_time();
-  if (isSgClassDefinition(variable->get_scope()) != nullptr)
-    return false;
-  if (!is_device)
-    return false;
   if (OmpSupport::getUnnamedType(variable->get_type()) != nullptr)
-    return true;
-  // Constant expressions in the rest of the file can use the values of these
-  // variables.
-  if (variable->get_needs_code_at_run_time())
-    return false;
-  return declaration->get_is_constexpr() ||
-         (variable->get_initializer() != nullptr &&
-          (isReferenceType(variable->get_type()) ||
-           (isConstant(declaration) && isNumber(variable->get_type()))));
+    return is_device && isInNamespace(variable->get_scope());
+  return hasConstantValue(declaration);
 }
 
 // Compilers must keep only the definition in the source file, and programs run
@@ -130,9 +135,40 @@ void forgetUseAttributes(SgDeclarationStatement *declaration) {
   }
 }
 
-bool isInNamespace(const SgScopeStatement *scope) {
-  return isSgGlobal(scope) != nullptr ||
-         isSgNamespaceDefinitionStatement(scope) != nullptr;
+void defineInline(SgVariableDeclaration *declaration) {
+  declaration->get_declarationModifier().get_storageModifier().setDefault();
+  declaration->set_inline_kind(SgVariableDeclaration::inline_kind::written);
+  declaration->set_isModified(true);
+}
+
+// Is the declaration around the node in an unnamed namespace, or does its type
+// need a class of one?
+//   int hidden::get() { return value; }  hidden *first;  void add(hidden *);
+bool isInUnnamedNamespace(SgNode *node, std::set<SgNode *> &visited) {
+  while (node != nullptr && visited.insert(node).second) {
+    auto *space = isSgNamespaceDeclarationStatement(node);
+    if (space != nullptr && space->get_isUnnamedNamespace())
+      return true;
+    SgScopeStatement *scope = nullptr;
+    SgType *type = nullptr;
+    if (auto *variable = isSgVariableDeclaration(node)) {
+      scope = getVariable(variable)->get_scope();
+      type = getVariable(variable)->get_type();
+    } else if (auto *function = isSgFunctionDeclaration(node)) {
+      scope = function->get_scope();
+      type = function->get_type();
+    } else if (auto *declaration = isSgClassDeclaration(node)) {
+      scope = declaration->get_scope();
+      type = declaration->get_type();
+    }
+    if (type != nullptr)
+      for (SgType *inner : type->getInternalTypes())
+        if (auto *named = isSgNamedType(inner))
+          if (isInUnnamedNamespace(named->get_declaration(), visited))
+            return true;
+    node = scope != nullptr ? scope : node->get_parent();
+  }
+  return false;
 }
 
 bool encloses(SgScopeStatement *outer, SgScopeStatement *space) {
@@ -273,11 +309,8 @@ SgStatement *buildExternalInstance(SgInitializedName *variable) {
 } // namespace
 
 bool OmpSupport::isInUnnamedNamespace(SgNode *node) {
-  for (; node != nullptr; node = node->get_parent())
-    if (auto *space = isSgNamespaceDeclarationStatement(node))
-      if (space->get_isUnnamedNamespace())
-        return true;
-  return false;
+  std::set<SgNode *> visited;
+  return ::isInUnnamedNamespace(node, visited);
 }
 
 bool OmpSupport::hasInternalLinkage(SgVariableDeclaration *declaration) {
@@ -349,6 +382,20 @@ void OmpSupport::declareExternally(SgVariableDeclaration *declaration) {
   discardAST(initializer);
 }
 
+void OmpSupport::removeDefinition(SgVariableDeclaration *declaration) {
+  SgScopeStatement *scope = getVariable(declaration)->get_scope();
+  if (SgScopeStatement::isEquivalentScope(scope, declaration->get_scope())) {
+    declareExternally(declaration);
+    return;
+  }
+  // int C::x = 1;  The class has the declaration.  The names of a template's
+  // members still use the parameters of the definition.
+  if (auto *group = isSgDeclarationGroupStatement(declaration->get_parent()))
+    separateDeclarations(group);
+  removeStatement(declaration, true);
+  SageBuilder::attachAuxiliaryDeclaration(scope, declaration);
+}
+
 void OmpSupport::declareFunctionsExternally(SgSourceFile *file,
                                             bool is_device) {
   const int physical_file = file->get_file_info()->get_physical_file_id();
@@ -374,6 +421,27 @@ void OmpSupport::declareFunctionsExternally(SgSourceFile *file,
       Outliner::forgetCaptures(function);
       replaceFunctionDefinitionWithDeclaration(function);
     }
+}
+
+void OmpSupport::defineConstantsInline(SgSourceFile *file) {
+  if (!is_Cxx_language())
+    return;
+  const int physical_file = file->get_file_info()->get_physical_file_id();
+  for (SgNode *node : NodeQuery::querySubTree(file, V_SgVariableDeclaration)) {
+    auto *declaration = isSgVariableDeclaration(node);
+    if (hasAuxiliaryOwner(declaration) ||
+        declaration->get_file_info()->get_physical_file_id() != physical_file ||
+        !isInNamespace(declaration->get_scope()) || isTemplate(declaration) ||
+        declaration->get_inline_kind() !=
+            SgVariableDeclaration::inline_kind::none ||
+        belongsToFile(declaration) || !hasConstantValue(declaration))
+      continue;
+    if (auto *group = isSgDeclarationGroupStatement(declaration->get_parent()))
+      separateDeclarations(group);
+    defineInline(declaration);
+    // Files that only declare it need the definition.
+    addGnuAttribute(getVariable(declaration), "used");
+  }
 }
 
 void OmpSupport::declareVariablesExternally(SgSourceFile *file,
@@ -434,24 +502,10 @@ void OmpSupport::declareVariablesExternally(SgSourceFile *file,
                                    }))
         separateDeclarations(group);
     }
-    if (is_inline) {
-      declaration->get_declarationModifier().get_storageModifier().setDefault();
-      declaration->set_inline_kind(SgVariableDeclaration::inline_kind::written);
-      declaration->set_isModified(true);
-      continue;
-    }
-    if (SgScopeStatement::isEquivalentScope(
-            getVariable(declaration)->get_scope(), declaration->get_scope())) {
-      declareExternally(declaration);
-      continue;
-    }
-    // int C::x = 1;  The class has the declaration.  The names of a template's
-    // members still use the parameters of the definition.
-    if (auto *group = isSgDeclarationGroupStatement(declaration->get_parent()))
-      separateDeclarations(group);
-    removeStatement(declaration, true);
-    SageBuilder::attachAuxiliaryDeclaration(
-        getVariable(declaration)->get_scope(), declaration);
+    if (is_inline)
+      defineInline(declaration);
+    else
+      removeDefinition(declaration);
   }
 }
 

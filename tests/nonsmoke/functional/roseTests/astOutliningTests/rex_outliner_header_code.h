@@ -3,6 +3,12 @@
 
 inline int counter = 0;
 
+extern const int limit;
+auto next() {
+  static int calls = 0;
+  return ++calls;
+}
+
 inline int work(int n) {
   int sum = 0;
 #pragma rose_outline

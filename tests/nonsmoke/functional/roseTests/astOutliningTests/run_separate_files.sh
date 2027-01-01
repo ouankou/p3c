@@ -1,20 +1,28 @@
 #!/bin/sh
 # Outlines code of a program into files of its own, builds them all and runs the
 # program, which checks its results.
-# Usage: run_separate_files.sh OUTLINE COMPILER LOADER SOURCE [OPTION...]
+# Usage: run_separate_files.sh OUTLINE COMPILER LOADER SOURCES [OPTION...]
+# Colons separate the SOURCES of the program.
 # The library LOADER has the functions that load a file at run time.
 set -e
 outline=$1
 compiler=$2
 loader=$3
-source=$4
+sources=$4
 shift 4
 
-name=$(basename "$source")
-suffix=${name##*.}
-include="-I$(dirname "$source")"
-"$outline" -rose:verbose 0 -rose:skipfinalCompileStep "$include" "$@" \
-  -c "$source"
+programs=
+while [ -n "$sources" ]; do
+  source=${sources%%:*}
+  sources=${sources#"$source"}
+  sources=${sources#:}
+  name=$(basename "$source")
+  suffix=${name##*.}
+  include="-I$(dirname "$source")"
+  "$outline" -rose:verbose 0 -rose:skipfinalCompileStep "$include" "$@" \
+    -c "$source"
+  programs="$programs rose_$name"
+done
 for option in "$@"; do
   case $option in
     -I*) include="$include $option" ;;
@@ -27,13 +35,14 @@ case " $* " in
 esac
 # The headers that p3c writes, too
 [ ! -d headers ] || include="-Iheaders $include"
+# With optimization, a file uses its own definitions of functions if it can.
 files=
 for file in *."$suffix"; do
-  if [ "$file" = "rose_$name" ]; then
-    continue
-  fi
+  case " $programs " in
+    *" $file "*) continue ;;
+  esac
   if $is_loaded; then
-    "$compiler" -w $include -fPIC -shared "$file" -o "${file%.*}.so"
+    "$compiler" -w -O2 $include -fPIC -shared "$file" -o "${file%.*}.so"
     files=loaded
   else
     files="$files $file"
@@ -44,8 +53,8 @@ if [ -z "$files" ]; then
   exit 1
 fi
 if $is_loaded; then
-  "$compiler" -w $include "rose_$name" -o program -rdynamic "$loader" -ldl
+  "$compiler" -w -O2 $include $programs -o program -rdynamic "$loader" -ldl
 else
-  "$compiler" -w $include "rose_$name" $files -o program
+  "$compiler" -w -O2 $include $programs $files -o program
 fi
 ./program

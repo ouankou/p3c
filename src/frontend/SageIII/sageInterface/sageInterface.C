@@ -22276,14 +22276,23 @@ void SageInterface::addGnuAttribute(
   auto *variable = isSgInitializedName(declared);
   auto *declaration = isSgDeclarationStatement(declared);
   ROSE_ASSERT(variable != nullptr || declaration != nullptr);
+  // The declarator of a function can end with a type, auto next() -> int, and a
+  // body can follow it.
   auto *specifier = new SgAttributeSpecifier(
-      SgAttributeSpecifier::e_gnu, SgAttributeSpecifier::e_declarator, "", name,
-      "", arguments.empty() ? nullptr : buildExprListExp(arguments));
+      SgAttributeSpecifier::e_gnu,
+      isSgFunctionDeclaration(declaration) != nullptr
+          ? SgAttributeSpecifier::e_prefix
+          : SgAttributeSpecifier::e_declarator,
+      "", name, "", arguments.empty() ? nullptr : buildExprListExp(arguments));
   setSourcePositionForTransformation(specifier);
   specifier->set_parent(declared);
   (variable != nullptr ? variable->get_attribute_specifiers()
                        : declaration->get_attribute_specifiers())
       .push_back(specifier);
+  auto *owner = isSgLocatedNode(declared);
+  if (owner->get_file_info() != nullptr &&
+      owner->get_file_info()->get_physical_file_id() >= 0)
+    publishGeneratedSubtreeOutputOwner(specifier, owner);
 }
 
 void SageInterface::copyAttributes(SgDeclarationStatement *from,
