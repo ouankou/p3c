@@ -8078,6 +8078,10 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
       CanonicalArgumentTypeSurface &
       operator=(const CanonicalArgumentTypeSurface &) = delete;
     };
+    const bool reconstruct_source_surface =
+        explicitlySpecified &&
+        (p_reconstructed_template_argument_surface_depth != 0 ||
+         p_explicit_template_id_type_loc_use_depth != 0);
     SgType *arg_type = nullptr;
     if (requires_source_owned_dependent_identity) {
       // Clang structurally interns canonical dependent types.  A canonical
@@ -8086,7 +8090,20 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
       // parameter of an earlier requires-expression.  Traversing that
       // canonical expression here would attach the template argument to the
       // wrong owner.  The source type is already the complete semantic input:
-      // retain its exact typedef/alias and expression ownership.
+      // retain its exact typedef/alias and expression ownership.  If the
+      // argument also gets its written type, only that one needs the written
+      // types of the arguments inside of it.  Otherwise both would repeat the
+      // translation of all levels below them.
+      const llvm::SaveAndRestore<unsigned> written_arguments(
+          p_reconstructed_template_argument_surface_depth,
+          reconstruct_source_surface
+              ? 0
+              : p_reconstructed_template_argument_surface_depth);
+      const llvm::SaveAndRestore<unsigned> written_type(
+          p_explicit_template_id_type_loc_use_depth,
+          reconstruct_source_surface
+              ? 0
+              : p_explicit_template_id_type_loc_use_depth);
       arg_type = buildTypeFromQualifiedType(semantic_qt);
     } else {
       CanonicalArgumentTypeSurface canonical_surface(
@@ -8099,10 +8116,6 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
     }
     requireExactType(arg_type, "template-argument-type-identity",
                      semantic_qt.getTypePtrOrNull());
-    const bool reconstruct_source_surface =
-        explicitlySpecified &&
-        (p_reconstructed_template_argument_surface_depth != 0 ||
-         p_explicit_template_id_type_loc_use_depth != 0);
     SgType *source_arg_type =
         reconstruct_source_surface
             ? buildExplicitTemplateIdTypeUseFromQualifiedType(

@@ -9672,6 +9672,7 @@ foreach(_source
   rex_frontend_declared_specializations
   rex_frontend_member_enumerations
   rex_frontend_member_template_specializations
+  rex_frontend_nested_template_names
   rex_frontend_nested_template_parameters
   rex_frontend_specialized_member_classes
   rex_frontend_specialized_friends
