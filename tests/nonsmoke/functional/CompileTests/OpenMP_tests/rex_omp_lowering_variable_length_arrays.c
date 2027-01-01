@@ -142,7 +142,7 @@ static int in_expressions(int n, const int *data, int zero) {
     r = 10 * r + (int)sizeof(char[m++]) + m;
     if (sizeof(char[m]) > 2)
       r += sizeof *(m = n, (const int(*)[m])data);
-    r = 10 * r + (*(zero ? (const int(*)[m])data : (const int(*)[n])data))[1];
+    r = 10 * r + (zero ? *(const int (*)[m])data : *(const int (*)[n])data)[1];
     r = 10 * r + ((const int(*)[2][m])data)[0][1][m - 1];
   }
   return r;

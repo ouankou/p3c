@@ -142,7 +142,8 @@ void levels(int on) {
 int main(void) {
   levels(0);
   levels(1);
-  int a[20], s = 0;
+  int a[20];
+  unsigned s = 0;
   constructs();
   aggregates();
   private_by_default(0);
@@ -153,6 +154,6 @@ int main(void) {
   region_of_loops(0, a, 20);
   for (int i = 0; i < 20; i++)
     s = s * 3 + a[i];
-  printf("loops %d\n", s);
+  printf("loops %u\n", s);
   return 0;
 }

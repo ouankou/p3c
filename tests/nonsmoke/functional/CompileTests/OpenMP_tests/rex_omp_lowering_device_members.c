@@ -114,6 +114,9 @@ void object_members(void) {
   v.p[3] = v.p[1];
 #pragma omp target exit data map(from : v.p[0 : n], v.x)
   printf("update %d\n", v.p[3]);
+  free(v.p);
+  free(v.i.q);
+  free(w.p);
 }
 
 void other_objects(void) {
@@ -135,6 +138,8 @@ void other_objects(void) {
     v.a = 7;
   }
   printf("unnamed %d %d\n", v.b[2], v.a);
+  free(v.b);
+  free(f);
 }
 
 void arrays_of_objects(void) {
@@ -164,6 +169,8 @@ void arrays_of_objects(void) {
     p[2].n = 2;
   }
   printf("array %g %g %d\n", t[1].v[2], t[2].v[1], t[2].n);
+  for (int k = 0; k < 3; k++)
+    free(t[k].v);
 }
 
 static void scale(grid_t *g, double by) {
@@ -217,6 +224,11 @@ void pointers_to_pointers(void) {
 #pragma omp target map(tofrom : *many)
   many->ny = 6;
   printf("many %g %d %g %d\n", g.flat[1], many[1].nx, g.flat[2], many->ny);
+  free(many);
+  for (int i = 0; i < 3; i++)
+    free(g.rows[i]);
+  free(g.rows);
+  free(g.flat);
 }
 
 int main(void) {

@@ -143,8 +143,11 @@ int main() {
   lib::one p = lib::one(5);
   auto q = lib::one{6};
   static lib::one k(4);
+  auto *made = new lib::one(3);
+  const int three = made->item;
+  delete made;
   if (f.call(3) != 6 || p.item != 5 || q.item != 6 || k.item != 4 ||
-      (new lib::one(3))->item != 3 || deduced(2) != 4 || g.item + h.item != 9)
+      three != 3 || deduced(2) != 4 || g.item + h.item != 9)
     return 2;
   several s;
   s.set(1);
