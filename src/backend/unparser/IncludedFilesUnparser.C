@@ -1618,6 +1618,16 @@ void IncludedFilesUnparser::figureOutWhichFilesToUnparse() {
     }
   } while (!newFilesToUnparse.empty() || searched != searchesOutputFolder);
 
+  for (const string &file : filesToUnparse)
+    if (isIn(&SgSourceFile::get_frontendCompilerIncludePathList, file)) {
+      fprintf(stderr,
+              "REX_UNPARSE_UNSUPPORTED[compiler-header]: %s can't be written, "
+              "because p3c only translates the declarations of the compiler's "
+              "headers that the program needs\n",
+              file.c_str());
+      ROSE_ABORT();
+    }
+
   // Include relocation is part of the output plan for both AST and token
   // emission. Token replay receives the same invocation-owned rewrite map, so
   // it must not preserve a stale include merely because token mode is active.

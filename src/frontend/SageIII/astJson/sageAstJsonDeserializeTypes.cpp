@@ -6560,6 +6560,7 @@ SgSourceFile *createSourceFileFromRecord(const NodeRecord &record,
   auto include_paths = ownershipPaths("frontend_include_ownership_paths");
   auto system_paths = ownershipPaths("frontend_system_include_ownership_paths");
   auto external_paths = ownershipPaths("frontend_external_ownership_paths");
+  auto compiler_paths = ownershipPaths("frontend_compiler_include_paths");
   const std::unordered_set<std::string> includes(include_paths.begin(),
                                                  include_paths.end());
   const std::unordered_set<std::string> systems(system_paths.begin(),
@@ -6577,6 +6578,10 @@ SgSourceFile *createSourceFileFromRecord(const NodeRecord &record,
           "AST JSON physical path has conflicting external and application "
           "include ownership");
   }
+  for (const std::string &path : compiler_paths)
+    if (systems.count(path) == 0)
+      throw std::runtime_error(
+          "AST JSON compiler include requires system ownership");
   std::vector<std::string> args = commandLineFromJson(p);
   auto positions =
       requiredSourcePositionsFromJson(record.location, record.kind);
@@ -6617,6 +6622,7 @@ SgSourceFile *createSourceFileFromRecord(const NodeRecord &record,
   file->get_frontendIncludeOwnershipPathList() = std::move(include_paths);
   file->get_frontendSystemIncludeOwnershipPathList() = std::move(system_paths);
   file->get_frontendExternalOwnershipPathList() = std::move(external_paths);
+  file->get_frontendCompilerIncludePathList() = std::move(compiler_paths);
   file->set_unparse_output_filename(
       p.requiredString("unparse_output_filename"));
   file->set_skip_unparse(p.requiredBool("skip_unparse"));

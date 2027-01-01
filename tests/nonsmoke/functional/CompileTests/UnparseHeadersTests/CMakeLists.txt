@@ -3,6 +3,10 @@ set(TestUnparseHeaders_SRCS
     UnparseHeadersTransformVisitor.C)
 add_executable(TestUnparseHeaders ${TestUnparseHeaders_SRCS})
 target_link_libraries(TestUnparseHeaders ROSE_DLL ${link_with_libraries} )
+add_executable(rex_compiler_headers_translator
+  rex_compiler_headers_translator.cpp)
+target_link_libraries(rex_compiler_headers_translator
+  ROSE_DLL ${link_with_libraries})
 
 set(_rth ${CMAKE_SOURCE_DIR}/scripts/rth_run.pl)
 
@@ -264,4 +268,31 @@ function(add_rex_library_headers_test name mode)
 endfunction()
 foreach(_mode ast tokens)
   add_rex_library_headers_test(rex_library_names ${_mode})
+endforeach()
+
+# The headers of the compiler are only translated on demand, so they can't be
+# written.
+foreach(_mode ast tokens)
+  add_rex_library_headers_test(rex_compiler_headers ${_mode})
+endforeach()
+add_test(
+  NAME unparse_headers_rex_compiler_headers_translated
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND rex_compiler_headers_translator translated ${_rex_library_flags}
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_compiler_headers/rex_compiler_headers.cpp)
+add_test(
+  NAME unparse_headers_rex_compiler_headers_changed_is_rejected
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND ${BASH_EXECUTABLE} -c
+    "ulimit -c 0; rm -rf compiler_headers_changed; \
+     mkdir compiler_headers_changed; cd compiler_headers_changed; \
+     status=0; \"$@\" > log 2>&1 || status=$?; test $status -eq 134; \
+     grep -F 'REX_UNPARSE_UNSUPPORTED[compiler-header]: ' log"
+    dummy
+    $<TARGET_FILE:rex_compiler_headers_translator> changed
+    ${_rex_library_flags}
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_compiler_headers/rex_compiler_headers.cpp)
+foreach(_name translated changed_is_rejected)
+  set_tests_properties(unparse_headers_rex_compiler_headers_${_name}
+    PROPERTIES LABELS "UNPARSEHEADERTEST;rex;UNPARSER;headers")
 endforeach()

@@ -1707,6 +1707,19 @@ int clang_main(int argc, char **argv, SgSourceFile &sageFile,
   compiler_instance->createDiagnostics();
   clang::HeaderSearchOptions &headerSearchOpts =
       invocation.getHeaderSearchOpts();
+  // The driver passes the directories of the standard library and the system
+  // with options of their own.
+  std::vector<std::string> compiler_directories = sys_dirs_list;
+  unsigned missing_index = 0;
+  unsigned missing_count = 0;
+  const llvm::opt::InputArgList cc1_options =
+      clang::getDriverOptTable().ParseArgs(
+          cc1_args, missing_index, missing_count,
+          llvm::opt::Visibility(clang::options::CC1Option));
+  for (const llvm::opt::Arg *directory :
+       cc1_options.filtered(clang::options::OPT_internal_isystem,
+                            clang::options::OPT_internal_externc_isystem))
+    compiler_directories.push_back(directory->getValue());
 
   // REX owns directive parsing; the wrapper supplies the configured omp.h.
   if (sageFile.get_openmp()) {
@@ -1970,6 +1983,8 @@ int clang_main(int argc, char **argv, SgSourceFile &sageFile,
         sageFile.get_collectAllCommentsAndDirectives());
     preprocessor_recorder = preprocessor_recorder_owner.get();
     preprocessor_recorder->setCompilerInstance(compiler_instance.get());
+    preprocessor_recorder->setSearchDirectories(headerSearchOpts,
+                                                compiler_directories);
     for (const std::string &path : frontend_support_preinclude_paths) {
       preprocessor_recorder->recordFrontendSupportOwnershipPath(
           path, "clang_main:configured-preinclude");
@@ -6932,6 +6947,28 @@ SagePreprocessorRecord::includeOwnershipForPath(const std::string &path) const {
   return found->second;
 }
 
+void SagePreprocessorRecord::setSearchDirectories(
+    const clang::HeaderSearchOptions &options,
+    const std::vector<std::string> &own_directories) {
+  for (const clang::HeaderSearchOptions::Entry &entry : options.UserEntries)
+    p_search_directories[FileHelper::normalizePath(entry.Path)] = false;
+  for (const std::string &directory : own_directories)
+    p_search_directories[FileHelper::normalizePath(directory)] = true;
+}
+
+bool SagePreprocessorRecord::isCompilerHeader(const std::string &path) const {
+  // A library of the user can lie below a directory of the compiler, such as
+  // /usr/include/library.
+  for (std::filesystem::path directory =
+           std::filesystem::path(path).parent_path();
+       directory.has_relative_path(); directory = directory.parent_path()) {
+    const auto found = p_search_directories.find(directory.string());
+    if (found != p_search_directories.end())
+      return found->second;
+  }
+  return false;
+}
+
 SagePreprocessorRecord::IncludeOwnership
 SagePreprocessorRecord::includeOwnershipForLocation(
     clang::SourceLocation location) const {
@@ -7106,10 +7143,13 @@ void SagePreprocessorRecord::publishIncludeOwnership(
       source_file->get_frontendSystemIncludeOwnershipPathList();
   SgStringList &external_paths =
       source_file->get_frontendExternalOwnershipPathList();
+  SgStringList &compiler_paths =
+      source_file->get_frontendCompilerIncludePathList();
   std::map<std::string, std::set<PreprocessingInfo *>> resolved_directives;
   paths.clear();
   system_paths.clear();
   external_paths.clear();
+  compiler_paths.clear();
   for (const auto &entry : p_include_ownership_paths) {
     const std::string &path = entry.first;
     const std::string normalized = FileHelper::normalizePathIfPossible(path);
@@ -7135,6 +7175,8 @@ void SagePreprocessorRecord::publishIncludeOwnership(
       paths.push_back(normalized);
       system_paths.push_back(normalized);
       external_paths.push_back(normalized);
+      if (isCompilerHeader(normalized))
+        compiler_paths.push_back(normalized);
       break;
     case IncludeOwnership::external:
       external_paths.push_back(normalized);

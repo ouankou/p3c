@@ -16627,7 +16627,8 @@ void requireTargetAbiContract() {
   }
   for (const char *field : {"frontend_include_ownership_paths",
                             "frontend_system_include_ownership_paths",
-                            "frontend_external_ownership_paths"}) {
+                            "frontend_external_ownership_paths",
+                            "frontend_compiler_include_paths"}) {
     for (const char *paths :
          {R"([""])", R"(["relative.hpp"])", R"(["/rex_header\u0000.hpp"])",
           R"(["/rex_header.hpp","/rex_header.hpp"])"}) {
@@ -16648,8 +16649,11 @@ void requireTargetAbiContract() {
                   Sg_File_Info::numberOfNodes() == positionCount);
     }
   }
-  for (int mutation = 0; mutation != 3; ++mutation) {
+  for (int mutation = 0; mutation != 4; ++mutation) {
     auto invalid = sourceRecord;
+    if (mutation == 3)
+      invalid.properties.object.at("frontend_compiler_include_paths") =
+          parseJson(R"(["/rex_vector.hpp"])");
     invalid.properties.object.at("frontend_include_ownership_paths") =
         parseJson(mutation == 0 ? "[]" : R"(["/rex_header.hpp"])");
     invalid.properties.object.at("frontend_system_include_ownership_paths") =
@@ -16667,6 +16671,8 @@ void requireTargetAbiContract() {
                  (mutation == 2
                       ? "AST JSON physical path has conflicting external and "
                         "application include ownership"
+                  : mutation == 3
+                      ? "AST JSON compiler include requires system ownership"
                       : "AST JSON system include requires include and external "
                         "ownership");
     }

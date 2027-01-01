@@ -8637,8 +8637,10 @@ static bool shouldKeepTextualHeaderDeclForUnparse(
     if (location.isValid() && !source_manager.isWrittenInMainFile(location) &&
         !isInPredefinesBuffer(ci->getPreprocessor(), location)) {
       const std::string path = normalizedDeclFilePath(decl, source_manager);
-      textual_header = preprocessor_record->includeOwnershipForPath(path) ==
-                       SagePreprocessorRecord::IncludeOwnership::system_textual;
+      textual_header =
+          preprocessor_record->includeOwnershipForPath(path) ==
+              SagePreprocessorRecord::IncludeOwnership::system_textual &&
+          !preprocessor_record->isCompilerHeader(path);
     }
   }
   if (!textual_header) {
@@ -36791,7 +36793,10 @@ bool ClangToSageTranslator::VisitConceptDecl(clang::ConceptDecl *concept_decl,
         p_template_parameter_surface_stack,
         p_template_parameter_surface_stack.size()};
     SgExpression *sg_constraint =
-        translateConstraintExpression(constraint_expr);
+        concept_owns_lexical_source_surface
+            ? translateConstraintExpression(constraint_expr)
+            : translateSemanticExpressionSubtree(constraint_expr,
+                                                 "concept constraint");
     nrdecl->set_conceptConstraint(sg_constraint);
     sg_constraint->set_parent(nrdecl);
   }

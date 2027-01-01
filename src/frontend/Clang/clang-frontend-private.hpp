@@ -4214,6 +4214,7 @@ protected:
       p_resolved_include_directives;
   mutable std::unordered_map<std::string, std::string>
       p_normalized_include_ownership_paths;
+  std::map<std::string, bool> p_search_directories;
   mutable std::unordered_map<unsigned, std::string>
       p_normalized_physical_paths_by_file_id;
   std::unordered_map<unsigned, unsigned>
@@ -4335,6 +4336,13 @@ public:
     return p_embed_directives.count(location) != 0;
   }
   clang::Preprocessor &getPreprocessor() const { return *p_preprocessor; }
+  // The directories that the compiler searches for headers, and those of them
+  // that it has without an option of the user
+  void setSearchDirectories(const clang::HeaderSearchOptions &options,
+                            const std::vector<std::string> &own_directories);
+  // Whether a header comes with the compiler or the system, such as <vector>.
+  // Only the declarations that the program needs are translated.
+  bool isCompilerHeader(const std::string &path) const;
   void setCompilerInstance(clang::CompilerInstance *compiler_instance) {
     p_compiler_instance = compiler_instance;
   }

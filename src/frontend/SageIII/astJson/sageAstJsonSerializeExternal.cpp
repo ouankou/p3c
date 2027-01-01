@@ -1710,6 +1710,9 @@ rawNodeProperties(SgNode *node,
     fields.push_back(
         jsonString("frontend_external_ownership_paths") + ": " +
         rawStringListJson(file->get_frontendExternalOwnershipPathList()));
+    fields.push_back(
+        jsonString("frontend_compiler_include_paths") + ": " +
+        rawStringListJson(file->get_frontendCompilerIncludePathList()));
     fields.push_back(jsonString("frontend_resolved_include_directives") + ": " +
                      rawResolvedIncludeDirectivesJson(file, ids));
     fields.push_back(rawBoolField("openmp", file->get_openmp()));
