@@ -477,7 +477,8 @@ void bindMemberTypes(SgBasicBlock *region, const ASTtools::VarSymSet_t &symbols,
 /*!
  *  \brief Maps the arrays that a region uses to copies if names in their bounds
  *  need qualifiers in the outlined function, like `int[n::size]`.  The typedefs
- *  that the outlined function declares itself have to be known before.
+ *  that the outlined function declares itself and the results of deduced types
+ *  have to be known before.
  */
 void bindArrayBounds(SgBasicBlock *region, const ASTtools::VarSymSet_t &symbols,
                      SgCopyHelp &type_bindings);

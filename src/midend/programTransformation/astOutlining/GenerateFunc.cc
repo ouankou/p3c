@@ -148,6 +148,7 @@ struct OutlinedFunctionParameterPlan {
   SgFunctionParameterList *definition_parameters = NULL;
   SgFunctionParameterList *syntax_parameters = NULL;
   bool has_distinct_source_parameters = false;
+  std::map<SgType *, SgType *> types_in_signature;
   SgInitializedName *wrapper_parameter = NULL;
   std::map<const SgVariableSymbol *, SgInitializedName *> direct_parameters;
   std::map<const SgVariableSymbol *, SgInitializedName *>
@@ -1392,6 +1393,28 @@ static void copyArrayBounds(SgType *type, SgCopyHelp &type_bindings) {
   type_bindings.insertCopiedNodePair(array, copy);
 }
 
+static void bindType(SgType *type, SgType *result, SgCopyHelp &type_bindings) {
+  type_bindings.insertCopiedNodePair(type, result);
+  // The result isn't a copy of the type.  Several can share it.
+  if (type_bindings.get_copiedNodeMap().count(result) == 0)
+    type_bindings.insertCopiedNodePair(result, result);
+}
+
+static void bindDeducedTypes(const DeducedTypes &types,
+                             SgCopyHelp &type_bindings) {
+  for (const auto &[type, result] : types) {
+    if (type_bindings.get_copiedNodeMap().count(type) != 0)
+      continue;
+    std::set<SgType *> parts;
+    collectTypes(result, parts);
+    for (SgType *part : parts)
+      copyArrayBounds(part, type_bindings);
+    bindType(type,
+             SageInterface::materializeTypeWithCopyMap(result, type_bindings),
+             type_bindings);
+  }
+}
+
 static void prepareLocalTypedefAliases(SgFunctionDeclaration *func,
                                        SgBasicBlock *source_body,
                                        const ASTtools::VarSymSet_t &symbols,
@@ -1466,7 +1489,12 @@ static void prepareLocalTypedefAliases(SgFunctionDeclaration *func,
                             source_body->lookup_symbol(name) != nullptr;
          ++suffix)
       name = original_name + "_rex_" + std::to_string(suffix);
-    for (SgType *part : typedef_decl->get_base_type()->getInternalTypes())
+    std::set<SgType *> parts, known;
+    collectTypes(typedef_decl->get_base_type(), parts);
+    DeducedTypes deduced;
+    collectDeducedTypes(parts, source_body, known, deduced);
+    bindDeducedTypes(deduced, type_bindings);
+    for (SgType *part : parts)
       copyArrayBounds(part, type_bindings);
     SgTypedefDeclaration *alias = SageBuilder::buildTypedefDeclaration(
         SageBuilder::typedef_declaration_ownership::sourceLexical(),
@@ -1740,19 +1768,55 @@ static SgType *addressedObjectType(SgType *type) {
   return type;
 }
 
+// The declaration of the outlined function stands in front of the function
+// around the region, where the names in `decltype(x)` aren't known.  Returns
+// the types of the variables that are written in another way there.
+static std::map<SgType *, SgType *>
+typesInSignature(const ASTtools::VarSymSet_t &symbols,
+                 const SgBasicBlock *region) {
+  std::map<SgType *, SgType *> types;
+  for (const SgVariableSymbol *symbol : symbols) {
+    SgInitializedName *variable = symbol->get_declaration();
+    for (SgType *type : {variable->get_type(),
+                         Outliner::exactCapturedVariableSourceType(variable)}) {
+      if (type == nullptr || types.count(type) != 0)
+        continue;
+      std::set<SgType *> parts, known;
+      collectTypes(type, parts);
+      DeducedTypes deduced;
+      collectDeducedTypes(parts, region, known, deduced);
+      if (deduced.empty())
+        continue;
+      SgTreeCopy type_bindings;
+      bindDeducedTypes(deduced, type_bindings);
+      types[type] =
+          SageInterface::materializeTypeWithCopyMap(type, type_bindings);
+    }
+  }
+  return types;
+}
+
 static OutlinedFuncParam_t
 createParam(SgBasicBlock *region,
             const SgInitializedName
                 *i_name, // the variable to be passed into the outlined function
+            const std::map<SgType *, SgType *> &types_in_signature,
             bool classic_original_type =
                 false) // flag to decide if the variable's adjusted type is used
                        // directly, only applicable when
                        // -rose:outline:enable_classic  is turned on
 {
   ROSE_ASSERT(i_name);
-  SgType *init_type = i_name->get_type();
-  ROSE_ASSERT(init_type);
-  SgType *source_init_type = Outliner::exactCapturedVariableSourceType(i_name);
+  ROSE_ASSERT(i_name->get_type());
+  auto typeInSignature = [&](SgType *type) {
+    const auto found = types_in_signature.find(type);
+    return found == types_in_signature.end() ? type : found->second;
+  };
+  SgType *init_type = typeInSignature(i_name->get_type());
+  SgType *source_init_type =
+      typeInSignature(Outliner::exactCapturedVariableSourceType(i_name));
+  if (source_init_type == init_type)
+    source_init_type = nullptr;
   // The declaration of the outlined function stands in front, also in front of
   // a class whose private names the region uses.
   auto isUnknownType = [region](SgType *type) {
@@ -1912,6 +1976,7 @@ static OutlinedFunctionParameterPlan buildOutlinedFunctionParameterPlan(
     };
     std::vector<ParameterSpecification> specifications;
     specifications.reserve(syms.size());
+    plan.types_in_signature = typesInSignature(syms, region);
     for (ASTtools::VarSymSet_t::const_reverse_iterator i = syms.rbegin();
          i != syms.rend(); ++i) {
       const SgVariableSymbol *symbol = isSgVariableSymbol(*i);
@@ -1927,8 +1992,8 @@ static OutlinedFunctionParameterPlan buildOutlinedFunctionParameterPlan(
 
       const bool use_original_type = pointer_dereference_symbols.find(symbol) ==
                                      pointer_dereference_symbols.end();
-      const OutlinedFuncParam_t parameter =
-          createParam(region, declaration, use_original_type);
+      const OutlinedFuncParam_t parameter = createParam(
+          region, declaration, plan.types_in_signature, use_original_type);
       if (parameter.name.empty() || parameter.semantic_type == NULL) {
         fprintf(stderr,
                 "REX_OUTLINER_INVARIANT[function-signature-plan]: captured "
@@ -2183,18 +2248,6 @@ void Outliner::bindArrayBounds(SgBasicBlock *region,
                                SgCopyHelp &type_bindings) {
   for (SgType *type : collectUsedTypes(region, symbols))
     copyArrayBounds(type, type_bindings);
-}
-
-static void bindDeducedTypes(const DeducedTypes &types,
-                             SgCopyHelp &type_bindings) {
-  for (const auto &[type, result] : types) {
-    SgType *bound =
-        SageInterface::materializeTypeWithCopyMap(result, type_bindings);
-    type_bindings.insertCopiedNodePair(type, bound);
-    // The result isn't a copy of the deduced type.  Several can share it.
-    if (type_bindings.get_copiedNodeMap().count(bound) == 0)
-      type_bindings.insertCopiedNodePair(bound, bound);
-  }
 }
 
 void Outliner::bindDeducedTypes(SgBasicBlock *region,
@@ -3613,8 +3666,8 @@ static void variableHandling(
       p_init_name = planned_parameter->second;
       const auto planned_syntax_parameter =
           parameter_plan.direct_syntax_parameters.find(sym);
-      const OutlinedFuncParam_t expected_parameter =
-          createParam(region, i_name, use_orig_type);
+      const OutlinedFuncParam_t expected_parameter = createParam(
+          region, i_name, parameter_plan.types_in_signature, use_orig_type);
       if (p_init_name == NULL || p_init_name->get_parent() != params ||
           planned_syntax_parameter ==
               parameter_plan.direct_syntax_parameters.end() ||
@@ -4229,8 +4282,11 @@ SgFunctionDeclaration *Outliner::generateFunction(
       type_bindings.insertCopiedNodePair(type, entry.defining_parameter_type);
   bindMemberTypes(s, syms, type_bindings);
   prepareLocalTypedefAliases(func, s, syms, type_bindings);
-  bindArrayBounds(s, syms, type_bindings);
+  for (const auto &[type, written] : parameter_plan.types_in_signature)
+    if (type_bindings.get_copiedNodeMap().count(type) == 0)
+      bindType(type, written, type_bindings);
   bindDeducedTypes(s, syms, type_bindings);
+  bindArrayBounds(s, syms, type_bindings);
   for (const SgVariableSymbol *symbol : syms) {
     if (!Outliner::isArrayBound(symbol->get_declaration()))
       continue;
