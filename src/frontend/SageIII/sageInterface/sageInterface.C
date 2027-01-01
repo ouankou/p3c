@@ -26399,160 +26399,124 @@ bool SageInterface::isLambdaCapturedVariable(SgVarRefExp *varRef) {
   return access != nullptr && isClosureObject(access->get_lhs_operand_i());
 }
 
-//! Variable references can be introduced by SgVarRef, SgPntrArrRefExp,
-//! SgInitializedName, SgMemberFunctionRef etc. This function will convert them
-//! all to  a top level SgInitializedName. For dot and arrow expressions, a top
-//! level SgInitializedName.
+// The variables that a reference can stand for.  `(flag ? first : second).x`
+// names two of them, and a computed value none.  Dot and arrow expressions
+// stand for the object (coarse grain) or for the member.
 // TODO consult  AstInterface::IsVarRef() for more cases
+static void collectReferencedVariables(SgNode *current, bool coarseGrain,
+                                       std::set<SgInitializedName *> &names) {
+  ASSERT_not_null(current);
+  const auto collect = [&](SgNode *reference) {
+    collectReferencedVariables(reference, coarseGrain, names);
+  };
+  if (auto *name = isSgInitializedName(current)) {
+    names.insert(name);
+  } else if (auto *element = isSgPntrArrRefExp(current)) {
+    SgExpression *array = nullptr;
+    const bool is_array = SageInterface::isArrayReference(element, &array);
+    ROSE_ASSERT(is_array);
+    collect(array);
+  } else if (auto *reference = isSgVarRefExp(current)) {
+    // Outliner needs coarse grain mem objects to work. Always returning fine
+    // grain objects will cause problems.
+    auto *access = isSgBinaryOp(current->get_parent());
+    const bool is_member =
+        coarseGrain && access != nullptr &&
+        access->get_rhs_operand() == current &&
+        (isSgDotExp(access) != nullptr ||
+         // A captured variable stands for itself.
+         (isSgArrowExp(access) != nullptr &&
+          !SageInterface::isLambdaCapturedVariable(reference)));
+    if (is_member)
+      collect(access);
+    else
+      names.insert(reference->get_symbol()->get_declaration());
+  } else if (isSgFunctionRefExp(current) ||
+             isSgTemplateFunctionRefExp(current) ||
+             isSgMemberFunctionRefExp(current) ||
+             isSgTemplateMemberFunctionRefExp(current) ||
+             isSgThisExp(current)) {
+    // Functions, and the object of a member function, aren't variables.
+  } else if (auto *reference = isSgNonrealRefExp(current)) {
+    if (reference->get_resolved_variable_declaration() != nullptr)
+      names.insert(SageInterface::requireResolvedVariableTemplateReference(
+          reference, "convertRefToInitializedName"));
+  } else if (auto *access = isSgDotExp(current)) {
+    collect(coarseGrain ? access->get_lhs_operand()
+                        : access->get_rhs_operand());
+  } else if (auto *access = isSgArrowExp(current)) {
+    // A captured variable can be a member of the closure object, and stands
+    // for itself then.
+    collect(coarseGrain && !isClosureObject(access->get_lhs_operand())
+                ? access->get_lhs_operand()
+                : access->get_rhs_operand());
+  } else if (isSgDotStarOp(current) || isSgArrowStarOp(current)) {
+    // The object of `object.*member`.  The member itself isn't known.
+    collect(isSgBinaryOp(current)->get_lhs_operand());
+  } else if (auto *operation = isSgUnaryOp(current)) {
+    collect(operation->get_operand());
+  } else if (isSgAssignOp(current) || isSgCompoundAssignOp(current)) {
+    collect(isSgBinaryOp(current)->get_lhs_operand());
+  } else if (auto *comma = isSgCommaOpExp(current)) {
+    collect(comma->get_rhs_operand());
+  } else if (auto *conditional = isSgConditionalExp(current)) {
+    conditional->validate();
+    collect(conditional->get_true_value_exp());
+    collect(conditional->get_false_exp());
+  } else if (isSgAddOp(current) || isSgSubtractOp(current)) {
+    // `*(address + offset)` accesses an array.
+    for (SgExpression *operand : {isSgBinaryOp(current)->get_lhs_operand(),
+                                  isSgBinaryOp(current)->get_rhs_operand()}) {
+      SgType *type = operand->get_type()->stripTypedefsAndModifiers();
+      if (!type->isIntegerType() && !type->isFloatType())
+        collect(operand);
+    }
+  } else if (auto *macro = isSgMacroExpansionExp(current)) {
+    collect(macro->get_expanded_expression_checked());
+  } else if (auto *argument = isSgCxxDefaultInitExp(current)) {
+    collect(argument->get_expression());
+  } else if (auto *initializer = isSgAssignInitializer(current)) {
+    collect(initializer->get_operand());
+  } else if (auto *call = isSgFunctionCallExp(current)) {
+    // operator->() may be called upon a class object.
+    // e.g.  we need to get the function: it a SgDotExp node, (lhs is the class
+    // object, rhs is its member function)
+    collect(call->get_function());
+  } else if (auto *object = isSgCxxDecompositionRefExp(current)) {
+    // The variable behind the names in `auto [first, second] = value;`
+    names.insert(object->get_decomposition());
+  } else if (auto *element = isSgCxxArrayInitReference(current)) {
+    // The array that is copied element by element
+    if (element->get_reference_kind() ==
+        SgCxxArrayInitReference::e_common_value)
+      collect(element->get_binding()->get_common_source());
+  } else if (isSgBinaryOp(current) || isSgValueExp(current) ||
+             isSgInitializer(current) || isSgCompoundLiteralExp(current) ||
+             isSgLambdaExp(current) || isSgNewExp(current) ||
+             isSgSizeOfOp(current) || isSgAlignOfOp(current) ||
+             isSgNoexceptOp(current) || isSgTypeIdOp(current) ||
+             isSgStatementExpression(current) ||
+             isSgTypeTraitBuiltinOperator(current)) {
+    // These values have no name: (struct point){1, 2}.x
+  } else {
+    const Sg_File_Info *position = current->get_file_info();
+    MLOG_WARN_CXX("sageInterface")
+        << "convertRefToInitializedName: " << position->get_filename() << ":"
+        << position->get_line() << "-" << position->get_col() << endl;
+    MLOG_WARN_MORE_CXX()
+        << "In SageInterface::convertRefToInitializedName(): unhandled "
+           "reference type:"
+        << current->class_name() << endl;
+    ROSE_ABORT();
+  }
+}
+
 SgInitializedName *
 SageInterface::convertRefToInitializedName(SgNode *current,
                                            bool coarseGrain /*=true*/) {
-  SgInitializedName *name = NULL;
-  SgExpression *nameExp = NULL;
-  ROSE_ASSERT(current != NULL);
-
-  if (isSgInitializedName(current)) {
-    name = isSgInitializedName(current);
-  } else if (isSgPntrArrRefExp(current) != NULL) {
-    bool suc = false;
-    SgExpression *exp = isSgExpression(current);
-    ROSE_ASSERT(exp != NULL);
-    suc = SageInterface::isArrayReference(exp, &nameExp);
-    ROSE_ASSERT(suc == true);
-    // has to resolve this recursively
-    return convertRefToInitializedName(nameExp, coarseGrain);
-  } else if (isSgVarRefExp(current) != NULL) {
-    if (coarseGrain) {
-      // Outliner needs coarse grain mem objects to work. Always returning fine
-      // grain objects will cause problems.
-      SgNode *parent = current->get_parent();
-      if (isSgDotExp(parent)) {
-        if (isSgDotExp(parent)->get_rhs_operand() == current)
-          return convertRefToInitializedName(parent, coarseGrain);
-      }
-      // avoid backtracking to parent if this is part of lambda function
-      else if (isSgArrowExp(parent) &&
-               !isLambdaCapturedVariable(isSgVarRefExp(current))) {
-        if (isSgArrowExp(parent)->get_rhs_operand() == current)
-          return convertRefToInitializedName(parent, coarseGrain);
-      }
-    }
-    name = isSgVarRefExp(current)->get_symbol()->get_declaration();
-  } else if (isSgFunctionRefExp(current) != NULL ||
-             isSgTemplateFunctionRefExp(current) != NULL ||
-             isSgMemberFunctionRefExp(current) != NULL ||
-             isSgTemplateMemberFunctionRefExp(current) != NULL) {
-    // If a function is here it's probably related to a function pointer, it
-    // can't be converted to an SgInitailizedName
-    return NULL;
-  } else if (isSgNonrealRefExp(current) != NULL) {
-    SgNonrealRefExp *reference = isSgNonrealRefExp(current);
-    if (reference->get_resolved_variable_declaration() != nullptr) {
-      return requireResolvedVariableTemplateReference(
-          reference, "convertRefToInitializedName");
-    }
-    return NULL;
-  } else if (isSgDotExp(current)) {
-    SgExpression *child = NULL;
-    if (coarseGrain)
-      child = isSgDotExp(current)->get_lhs_operand();
-    else
-      child = isSgDotExp(current)->get_rhs_operand();
-    ROSE_ASSERT(child);
-    // has to resolve this recursively
-    return convertRefToInitializedName(child, coarseGrain);
-  } else if (isSgArrowExp(current)) {
-    SgExpression *child = NULL;
-    if (coarseGrain) {
-      // A captured variable can be a member of the closure object, and stands
-      // for itself then.
-      child = isSgArrowExp(current)->get_lhs_operand();
-      if (isClosureObject(child))
-        child = isSgArrowExp(current)->get_rhs_operand();
-    } else
-      child = isSgArrowExp(current)->get_rhs_operand();
-    ROSE_ASSERT(child);
-    // has to resolve this recursively
-
-    return convertRefToInitializedName(child, coarseGrain);
-  } else if (isSgDotStarOp(current) != nullptr ||
-             isSgArrowStarOp(current) != nullptr) {
-    // The object of `object.*member`.  The member itself isn't known.
-    return convertRefToInitializedName(isSgBinaryOp(current)->get_lhs_operand(),
-                                       coarseGrain);
-  } // The following expression types are usually introduced by left hand
-    // operands of DotExp, ArrowExp
-  else if (isSgThisExp(current)) {
-    // SgThisExp* texp = isSgThisExp(current);
-    name = NULL; // inside a class, there is no initialized name at all!! what
-                 // to do??
-  } else if (isSgPointerDerefExp(current)) {
-    return convertRefToInitializedName(
-        isSgPointerDerefExp(current)->get_operand(), coarseGrain);
-  } else if (isSgUnaryOp(
-                 current)) { // Written for SgAddressOfOp, but seems generally
-                             // aplicable to all Unary Ops (replace above?) -JL
-    return convertRefToInitializedName(isSgUnaryOp(current)->get_operand(),
-                                       coarseGrain);
-  } else if (isSgCastExp(current)) {
-    return convertRefToInitializedName(isSgCastExp(current)->get_operand(),
-                                       coarseGrain);
-  }
-  // Scientific applications often use *(address + offset) to access array
-  // elements If a pointer dereferencing  is applied to AddOp, we assume the
-  // left operand is the variable of our interests
-  else if (isSgAddOp(current)) {
-    SgExpression *lhs = isSgAddOp(current)->get_lhs_operand();
-    return convertRefToInitializedName(lhs, coarseGrain);
-  } else if (isSgSubtractOp(current)) {
-    SgExpression *lhs = isSgSubtractOp(current)->get_lhs_operand();
-    return convertRefToInitializedName(lhs, coarseGrain);
-  } else if (auto *macro = isSgMacroExpansionExp(current)) {
-    return convertRefToInitializedName(macro->get_expanded_expression_checked(),
-                                       coarseGrain);
-  }
-  // operator->() may be called upon a class object.
-  // e.g.  we need to get the function: it a SgDotExp node, (lhs is the class
-  // object, rhs is its member function)
-  else if (SgFunctionCallExp *func_call = isSgFunctionCallExp(current)) {
-    return convertRefToInitializedName(func_call->get_function(), coarseGrain);
-  } else if (isSgValueExp(current)) {
-    // It is very rare, but sometimes a constant is treated as a
-    // variable.  In which case we don't need an SgInitializdName
-    return NULL;
-  } else if (isSgCompoundLiteralExp(current) || isSgLambdaExp(current) ||
-             isSgAggregateInitializer(current)) {
-    // The object is a temporary: (struct point){1, 2}.x
-    return NULL;
-  } else if (auto *object = isSgCxxDecompositionRefExp(current)) {
-    // The variable behind the names in `auto [first, second] = value;`
-    return object->get_decomposition();
-  } else if (auto *element = isSgCxxArrayInitReference(current)) {
-    // The array that is copied element by element
-    return element->get_reference_kind() ==
-                   SgCxxArrayInitReference::e_common_value
-               ? convertRefToInitializedName(
-                     element->get_binding()->get_common_source(), coarseGrain)
-               : NULL;
-  }
-
-  else {
-    // side effect analysis will return rhs of  Class A a = A(); as a read ref
-    // exp. SgConstructorInitializer
-    if (!isSgConstructorInitializer(current)) {
-      MLOG_WARN_CXX("sageInterface")
-          << "convertRefToInitializedName: "
-          << current->get_file_info()->get_filename() << ":"
-          << current->get_file_info()->get_line() << "-"
-          << current->get_file_info()->get_col() << endl;
-      MLOG_WARN_MORE_CXX()
-          << "In SageInterface::convertRefToInitializedName(): unhandled "
-             "reference type:"
-          << current->class_name() << endl;
-      ROSE_ABORT();
-    }
-  }
-  return name;
+  std::set<SgInitializedName *> names;
+  collectReferencedVariables(current, coarseGrain, names);
+  return names.size() == 1 ? *names.begin() : nullptr;
 }
 
 //! Obtain the first queryed statement at line. Since most people write code one
@@ -26763,30 +26727,10 @@ bool SageInterface::collectReadWriteVariables(
   vector<SgNode *> readRefs, writeRefs;
 
   bool retVal = collectReadWriteRefs(stmt, readRefs, writeRefs);
-  // process read references
-  vector<SgNode *>::iterator iter = readRefs.begin();
-  for (; iter != readRefs.end(); iter++) {
-    SgNode *current = *iter;
-    ROSE_ASSERT(current != NULL);
-    SgInitializedName *name = convertRefToInitializedName(current, coarseGrain);
-    if (!name)
-      continue;
-    // Only insert unique ones
-    // We use std::set to ensure uniqueness now
-    readVars.insert(name);
-  }
-  // process write references
-  vector<SgNode *>::iterator iterw = writeRefs.begin();
-  for (; iterw != writeRefs.end(); iterw++) {
-    SgNode *current = *iterw;
-    ROSE_ASSERT(current != NULL);
-    SgInitializedName *name = convertRefToInitializedName(current, coarseGrain);
-    if (!name)
-      continue;
-    // Only insert unique ones
-    // We use std::set to ensure uniqueness now
-    writeVars.insert(name);
-  }
+  for (SgNode *reference : readRefs)
+    collectReferencedVariables(reference, coarseGrain, readVars);
+  for (SgNode *reference : writeRefs)
+    collectReferencedVariables(reference, coarseGrain, writeVars);
   return retVal;
 }
 

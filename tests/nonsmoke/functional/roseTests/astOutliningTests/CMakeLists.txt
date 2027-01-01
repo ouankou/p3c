@@ -1171,8 +1171,9 @@ endforeach()
 unset(_name)
 unset(_flags)
 
-# Members of classes that are named without an object, and types like decltype(x)
-foreach(_test IN ITEMS member_names deduced_types)
+# Members of classes that are named without an object, types like decltype(x),
+# and arguments such as `flag ? first : second` for reference parameters
+foreach(_test IN ITEMS member_names deduced_types reference_arguments)
   foreach(_mode IN ITEMS default enable_classic temp_variable parameter_wrapper
       structure_wrapper new_file)
     set(_name rex_outliner_${_test}_${_mode})

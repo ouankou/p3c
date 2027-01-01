@@ -608,6 +608,7 @@ bool isAssignmentStatement(SgNode *_s, SgExpression **lhs = NULL,
 //! SgInitializedName, SgMemberFunctionRef etc. For Dot and Arrow Expressions,
 //! their lhs is used to obtain SgInitializedName (coarse grain) by default.
 //! Otherwise, fine-grain rhs is used.
+//! Returns null unless the reference stands for exactly one variable.
 ROSE_DLL_API SgInitializedName *
 convertRefToInitializedName(SgNode *current, bool coarseGrain = true);
 
