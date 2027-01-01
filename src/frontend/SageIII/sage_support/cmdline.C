@@ -23,6 +23,8 @@
 #include "rose_config.h"
 #include "sage3basic.h"
 
+#include "astJson/sageAstJson.h"
+
 #include "rose_path_resolver.h"
 #include "rose_test_output_path.h"
 
@@ -2926,15 +2928,9 @@ void SgFile::stripRoseCommandLineOptions(vector<string> &argv) {
   rejectRemovedRexLegacyOptions(argv);
   Rose::Cmdline::Unparser::StripRoseOptions(argv);
   CommandlineProcessing::removeArgsWithParameters(argv, "-outputdir");
-  for (size_t i = 0; i < argv.size();) {
-    const std::string &arg = argv[i];
-    if (arg.rfind("-rex:ast-json-checkpoint=", 0) == 0 ||
-        arg.rfind("-rex:ast-json-dir=", 0) == 0) {
-      argv.erase(argv.begin() + i);
-      continue;
-    }
-    ++i;
-  }
+  argv.erase(std::remove_if(argv.begin(), argv.end(),
+                            Rose::AstJson::isCommandLineOption),
+             argv.end());
 
   //----------------------------------------------------------------------------
 
@@ -3219,15 +3215,9 @@ static void stripRexFrontendCommandLineOptions(vector<string> &argv) {
   rejectRemovedRoseLanguageSelectionOptions(argv);
   Rose::Cmdline::Unparser::StripRoseOptions(argv);
   CommandlineProcessing::removeArgsWithParameters(argv, "-outputdir");
-  for (size_t i = 0; i < argv.size();) {
-    const std::string &arg = argv[i];
-    if (arg.rfind("-rex:ast-json-checkpoint=", 0) == 0 ||
-        arg.rfind("-rex:ast-json-dir=", 0) == 0) {
-      argv.erase(argv.begin() + i);
-      continue;
-    }
-    ++i;
-  }
+  argv.erase(std::remove_if(argv.begin(), argv.end(),
+                            Rose::AstJson::isCommandLineOption),
+             argv.end());
 }
 
 void SgFile::processBackendSpecificCommandLineOptions(

@@ -111,6 +111,7 @@ bool checkpointEnabled(const SgSourceFile *file, Checkpoint checkpoint) {
 Options optionsFromCommandLine(const SgSourceFile *file) {
   Options options;
   options.outputDirectory = defaultOutputDirectory(file);
+  options.threads = selectedThreads(file);
   return options;
 }
 
@@ -122,6 +123,7 @@ SgSourceFile *roundTripSourceFile(SgSourceFile *file, Checkpoint checkpoint,
                                   const Options &options) {
   ASSERT_not_null(file);
 
+  const unsigned threads = threadsFor(options);
   const std::filesystem::path path = checkpointPath(file, checkpoint, options);
   SgProject *project = owningProject(file);
   ROSE_ASSERT(project != nullptr);
@@ -133,13 +135,14 @@ SgSourceFile *roundTripSourceFile(SgSourceFile *file, Checkpoint checkpoint,
   // and replace their complete graph in one transaction so no surviving input
   // can retain a semantic edge into a detached checkpoint file.
   writeFile(path, [&](std::ostream &out) {
-    writeJson(out, file, checkpoint, file, project_files, &original_nodes);
+    writeJson(out, file, checkpoint, file, project_files, &original_nodes,
+              threads);
   });
 
   AstFileRecord ast;
   const std::string original_json = readFile(path);
   try {
-    ast = parseAstFileJson(original_json, checkpointName(checkpoint));
+    ast = parseAstFileJson(original_json, checkpointName(checkpoint), threads);
   } catch (const std::exception &e) {
     const std::filesystem::path read_error_path =
         path.parent_path() / (path.stem().string() + ".read-parse-error" +
@@ -153,13 +156,15 @@ SgSourceFile *roundTripSourceFile(SgSourceFile *file, Checkpoint checkpoint,
 
   NodeMap restored_nodes;
   SgNode::SourceStateConstruction construction;
-  SgSourceFile *copy = reconstructSourceFile(ast, file, &restored_nodes);
+  SgSourceFile *copy =
+      reconstructSourceFile(ast, file, &restored_nodes, threads);
   const uint64_t root_id = ast.root_id;
   const uint64_t project_files_id = ast.project_files_id;
 
   const std::string restored_json =
       buildJson(copy, checkpoint, copy,
-                nodeByIdAs<SgFileList>(restored_nodes, project_files_id));
+                nodeByIdAs<SgFileList>(restored_nodes, project_files_id),
+                nullptr, threads);
   if (restored_json != original_json) {
     const std::filesystem::path restored_path =
         path.parent_path() /
@@ -179,18 +184,19 @@ SgSourceFile *roundTripSourceFile(SgSourceFile *file, Checkpoint checkpoint,
 void writeProjectJson(SgProject *project, const std::string &path,
                       const Options &options) {
   ROSE_ASSERT(project != nullptr);
-  (void)options;
   writeFile(path, [&](std::ostream &out) {
-    writeJson(out, project, Checkpoint::PreOmpConstruction, nullptr);
+    writeJson(out, project, Checkpoint::PreOmpConstruction, nullptr, nullptr,
+              nullptr, threadsFor(options));
   });
 }
 
 void writeSourceFileJson(SgSourceFile *file, Checkpoint checkpoint,
                          const std::string &path, const Options &options) {
   ROSE_ASSERT(file != nullptr);
-  (void)options;
-  writeFile(path,
-            [&](std::ostream &out) { writeJson(out, file, checkpoint, file); });
+  writeFile(path, [&](std::ostream &out) {
+    writeJson(out, file, checkpoint, file, nullptr, nullptr,
+              threadsFor(options));
+  });
 }
 
 std::string canonicalSubtreeSignature(SgNode *root) {

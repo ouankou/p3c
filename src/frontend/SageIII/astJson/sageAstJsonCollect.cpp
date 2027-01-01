@@ -53,6 +53,7 @@ std::string rawCanonicalSourceIdentityJson(
 }
 
 void TypeIdentities::add(uint64_t identity, const SgType *type) {
+  const std::lock_guard<std::mutex> lock(mutex_);
   if (types_.emplace(identity, type).first->second != type)
     throw std::runtime_error("AST JSON type identity " +
                              std::to_string(identity) +

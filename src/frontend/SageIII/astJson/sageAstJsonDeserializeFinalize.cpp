@@ -13167,7 +13167,7 @@ static void validateIncludeOwnershipRecords(const AstFileRecord &ast) {
 
 SgSourceFile *reconstructSourceFile(const AstFileRecord &ast,
                                     SgSourceFile *old_file,
-                                    NodeMap *restored_nodes) {
+                                    NodeMap *restored_nodes, unsigned threads) {
   auto construction_fields = validateConstructorOnlyRecords(ast);
   const auto bindings = indexSymbolBindings(ast);
   const auto ctor_initializer_list_owners =
@@ -13251,14 +13251,26 @@ SgSourceFile *reconstructSourceFile(const AstFileRecord &ast,
         singleEdgeTarget(declaration, "templateDeclaration"));
   }
   auto delayed_declarations = collectDelayedDeclarations(ast, {});
-  for (const NodeRecord &record : ast.nodes) {
-    if (construction_fields.count(record.id) == 0) {
-      auto inserted = construction_fields.emplace(
-          record.id,
-          RecordConstructionFields{validateConstructionFlags(record), {}});
-      prepareRecordPublicationFields(record, inserted.first->second);
-    }
-  }
+  // The rest of the preparation reads only the records.
+  auto for_each_record = [&](const auto &process) {
+    processInParts(ast.nodes.size(), nodes_per_part, threads,
+                   [&](size_t first, size_t end) {
+                     for (size_t index = first; index < end; ++index)
+                       process(ast.nodes[index], index);
+                   });
+  };
+  std::vector<std::optional<RecordConstructionFields>> remaining_fields(
+      ast.nodes.size());
+  for_each_record([&](const NodeRecord &record, size_t index) {
+    if (construction_fields.count(record.id) == 0)
+      prepareRecordPublicationFields(
+          record, remaining_fields[index].emplace(RecordConstructionFields{
+                      validateConstructionFlags(record), {}}));
+  });
+  for (size_t index = 0; index < ast.nodes.size(); ++index)
+    if (remaining_fields[index].has_value())
+      construction_fields.emplace(ast.nodes[index].id,
+                                  std::move(*remaining_fields[index]));
   validateDeclarationSourceFields(ast, construction_fields);
   struct FileIdMapRollback {
     std::map<int, std::string> id_to_name =
@@ -13305,10 +13317,11 @@ SgSourceFile *reconstructSourceFile(const AstFileRecord &ast,
   } rollback{records, source_types};
   restoreFileIdMapFromMetadata(ast.metadata);
 
-  for (const NodeRecord &record : ast.nodes)
+  for_each_record([&](const NodeRecord &record, size_t) {
     construction_fields.at(record.id).positions =
         validateSourcePositionRecord(record);
-  for (const NodeRecord &record : ast.nodes) {
+  });
+  for_each_record([&](const NodeRecord &record, size_t) {
     auto &fields = construction_fields.at(record.id);
     fields.attributes = prepareAstAttributes(record);
     fields.preprocessing = preprocessingInfoFieldsFromJson(record);
@@ -13316,7 +13329,7 @@ SgSourceFile *reconstructSourceFile(const AstFileRecord &ast,
     if (!fields.preprocessing.empty() && !kindInVariants(record.kind, located))
       throw std::runtime_error(
           "AST JSON non-located node owns preprocessing entries");
-  }
+  });
   NodeMap nodes;
   nodes.reserve(ast.nodes.size());
   for (const NodeRecord &record : ast.nodes) {

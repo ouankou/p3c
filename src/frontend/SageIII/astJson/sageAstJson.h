@@ -18,9 +18,15 @@ enum class Checkpoint {
 
 struct Options {
   std::string outputDirectory;
+  // The most threads that read or write one file, or 0 for a number that fits
+  // the processors.  The result is always the same.
+  unsigned threads = 0;
 };
 
 const char *checkpointName(Checkpoint checkpoint);
+
+// Whether a command line argument is one of the options for AST JSON
+bool isCommandLineOption(const std::string &argument);
 
 bool checkpointEnabled(const SgSourceFile *file, Checkpoint checkpoint);
 Options optionsFromCommandLine(const SgSourceFile *file);

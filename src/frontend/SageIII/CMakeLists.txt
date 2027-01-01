@@ -22,6 +22,7 @@ set(SAGE3_SOURCES
   astJson/sageAstJsonDeserializeSymbols.cpp
   astJson/sageAstJsonDeserializeTypes.cpp
   astJson/sageAstJsonFormat.cpp
+  astJson/sageAstJsonParallel.cpp
   astJson/sageAstJsonProject.cpp
   astJson/sageAstJsonSerializeExternal.cpp
   astJson/sageAstJsonSerializeNodes.cpp

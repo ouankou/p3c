@@ -186,11 +186,13 @@ Use either command-line options or environment variables:
 ```text
 -rex:ast-json-checkpoint=<checkpoint>
 -rex:ast-json-dir=<directory>
+-rex:ast-json-threads=<number>
 ```
 
 ```text
 REX_AST_JSON_CHECKPOINT=<checkpoint>
 REX_AST_JSON_DIR=<directory>
+REX_AST_JSON_THREADS=<number>
 ```
 
 Supported checkpoint names are:
@@ -207,6 +209,24 @@ checkpoint sequence number. Files are first written to a per-process temporary
 file and then published with `rename`, so concurrent compiler invocations
 sharing one checkpoint directory cannot observe partial JSON or overwrite each
 other's active checkpoint files.
+
+## Threads
+
+Checkpoints use as many threads as the computer has processors, but at most
+eight, unless the options select another number. The result doesn't depend on
+it: the same JSON, the same AST, and for a broken file the same diagnostic.
+
+Threads share these steps, each with its own part of the nodes:
+
+- writing nodes as JSON, after one thread has collected and numbered them;
+- reading the records of nodes and checking the fields of each one.
+
+Sage's memory pools, type tables, symbol tables and caches are made for one
+thread, so one thread collects the nodes, creates the restored ones and connects
+them. While several threads work the AST is read-only: `SgNode::ReadOnlyScope`
+stops the compiler, also with a single thread, if a node is created or deleted
+or a computed name or type is stored in a cache. A function that is called for a
+part may write only to objects of its own.
 
 ## File Contract
 

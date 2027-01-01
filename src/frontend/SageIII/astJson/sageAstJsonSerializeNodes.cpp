@@ -396,9 +396,37 @@ void writeMetadataJson(std::ostream &out, SgSourceFile *file,
   out << "},\n";
 }
 
+// Write the nodes in parts.  From here on the AST is only read.
+static void
+writeNodesJson(std::ostream &out, const std::vector<SgNode *> &nodes,
+               const std::unordered_map<const SgNode *, uint64_t> &ids,
+               unsigned threads) {
+  assignTypeJsonIdentities();
+  TypeIdentities identities(true);
+  // Only some parts are in memory at the same time.
+  std::vector<std::string> parts(
+      std::min(threads * size_t(16), nodes.size() / nodes_per_part + 1));
+  const size_t nodes_at_once = parts.size() * nodes_per_part;
+  for (size_t start = 0; start < nodes.size(); start += nodes_at_once) {
+    const size_t count = std::min(nodes_at_once, nodes.size() - start);
+    processInParts(
+        count, nodes_per_part, threads, [&](size_t first, size_t end) {
+          const TypeIdentityScope scope(identities);
+          parts[first / nodes_per_part] =
+              writeToString([&](std::ostream &part) {
+                for (size_t index = start + first; index < start + end; ++index)
+                  writeNodeJson(part, nodes[index], ids,
+                                index + 1 != nodes.size());
+              });
+        });
+    for (size_t part = 0; part * nodes_per_part < count; ++part)
+      out << parts[part];
+  }
+}
+
 void writeJson(std::ostream &out, SgNode *root, Checkpoint checkpoint,
                SgSourceFile *file, SgFileList *project_files,
-               NodeMap *serialized_nodes) {
+               NodeMap *serialized_nodes, unsigned threads) {
   ROSE_ASSERT(root != nullptr);
 
   CollectionBoundaryGuard boundary(
@@ -453,16 +481,7 @@ void writeJson(std::ostream &out, SgNode *root, Checkpoint checkpoint,
   writeMetadataJson(out, file, checkpoint);
   indent(out, 2);
   out << jsonString("nodes") << ": [\n";
-  // From here on the AST is only read.
-  assignTypeJsonIdentities();
-  {
-    const SgNode::ReadOnlyScope read_only;
-    TypeIdentities identities(true);
-    const TypeIdentityScope scope(identities);
-    for (size_t i = 0; i < nodes.size(); ++i) {
-      writeNodeJson(out, nodes[i], ids, i + 1 != nodes.size());
-    }
-  }
+  writeNodesJson(out, nodes, ids, threads);
   indent(out, 2);
   out << "]\n";
   out << "}\n";
@@ -476,9 +495,11 @@ void writeJson(std::ostream &out, SgNode *root, Checkpoint checkpoint,
 }
 
 std::string buildJson(SgNode *root, Checkpoint checkpoint, SgSourceFile *file,
-                      SgFileList *project_files, NodeMap *serialized_nodes) {
+                      SgFileList *project_files, NodeMap *serialized_nodes,
+                      unsigned threads) {
   return writeToString([&](std::ostream &out) {
-    writeJson(out, root, checkpoint, file, project_files, serialized_nodes);
+    writeJson(out, root, checkpoint, file, project_files, serialized_nodes,
+              threads);
   });
 }
 

@@ -737,8 +737,8 @@ void writeRawObject(std::ostream &out, int level,
   out << '\n';
 }
 
-const SgNode *currentTypeSerializationNode = nullptr;
-bool serializingTypeOwnedExpression = false;
+thread_local const SgNode *currentTypeSerializationNode = nullptr;
+thread_local bool serializingTypeOwnedExpression = false;
 
 TypeSerializationContext::TypeSerializationContext(const SgNode *node)
     : previous_(currentTypeSerializationNode) {

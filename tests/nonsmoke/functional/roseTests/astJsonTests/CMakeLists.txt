@@ -1341,5 +1341,45 @@ add_test(
 set_tests_properties(ASTJSON_rex_class_type_canonical_owner
   PROPERTIES LABELS "ASTJSON;rex")
 
+add_executable(rex_ast_json_threads rex_ast_json_threads.cpp)
+target_include_directories(rex_ast_json_threads PRIVATE
+  ${CMAKE_SOURCE_DIR}/src/frontend/SageIII/astJson)
+target_link_libraries(rex_ast_json_threads ROSE_DLL ${link_with_libraries})
+
+set(_ast_json_threads_dir "${CMAKE_CURRENT_BINARY_DIR}/threads")
+file(MAKE_DIRECTORY "${_ast_json_threads_dir}")
+set(_ast_json_threads_options
+  -rex:ast-json-dir=${_ast_json_threads_dir}/json
+  -rose:verbose 0 -rose:skipfinalCompileStep
+  -fopenmp -rose:openmp:ast_only -std=c++17 -c
+  ${CMAKE_CURRENT_SOURCE_DIR}/rex_ast_json_threads_input.cpp)
+add_test(NAME ASTJSON_rex_threads
+  COMMAND rex_ast_json_threads
+    -rex:ast-json-threads=3 ${_ast_json_threads_options}
+  WORKING_DIRECTORY "${_ast_json_threads_dir}")
+set_tests_properties(ASTJSON_rex_threads PROPERTIES LABELS "ASTJSON;rex")
+
+# A node that is made while threads may read the AST, and a wrong option
+foreach(_case IN ITEMS new_node deleted_node option)
+  set(_options)
+  if(_case STREQUAL "option")
+    set(_options -rex:ast-json-checkpoint=all -rex:ast-json-threads=0)
+    set(_message "AST JSON needs a positive number of threads: '0'")
+  else()
+    set(_options --${_case})
+    string(REPLACE "_node" "" _change "${_case}")
+    string(REPLACE "new" "created" _change "${_change}")
+    set(_message "REX_AST_INVARIANT[read-only-ast]: SgNullStatement is ${_change} while threads may read the AST")
+  endif()
+  add_test(NAME ASTJSON_rex_threads_${_case}_is_rejected
+    COMMAND ${BASH_EXECUTABLE} -c
+      "ulimit -c 0; \"$@\" > ${_case}.log 2>&1; status=$?; test $status -eq 134 && grep -Fq -- \"${_message}\" ${_case}.log"
+      bash $<TARGET_FILE:rex_ast_json_threads> ${_options}
+      ${_ast_json_threads_options}
+    WORKING_DIRECTORY "${_ast_json_threads_dir}")
+  set_tests_properties(ASTJSON_rex_threads_${_case}_is_rejected
+    PROPERTIES LABELS "ASTJSON;rex;death")
+endforeach()
+
 rex_add_ast_json_roundtrip_test(
   standard_library rex_ast_json_standard_library c++17)
