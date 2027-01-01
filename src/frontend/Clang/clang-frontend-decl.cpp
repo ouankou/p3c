@@ -22780,6 +22780,56 @@ SgTemplateParameter *ClangToSageTranslator::translateTemplateParameterImpl(
   }
 
   bool is_abbreviated_placeholder_param = false;
+  // Names in types and default arguments belong to the scope of the template.
+  // The frontend can stand in another one, such as the block that uses a
+  // template of a header first.
+  const auto template_scope = [&]() {
+    SgScopeStatement *scope = detached_semantic_scope;
+    if (SgTemplateVariableDeclaration *variable_template =
+            isSgTemplateVariableDeclaration(owning_template)) {
+      const SgInitializedNamePtrList &variables =
+          variable_template->get_variables();
+      if (variables.size() != 1 || variables.front() == nullptr ||
+          variables.front()->get_parent() != variable_template ||
+          variables.front()->get_scope() == nullptr) {
+        fprintf(stderr,
+                "REX_FRONTEND_INVARIANT[template-parameter-scope]: "
+                "variable-template owner=%p does not publish one exact "
+                "initialized-name semantic scope\n",
+                static_cast<void *>(variable_template));
+        ROSE_ABORT();
+      }
+      // A variable declaration derives its structural scope from its
+      // parent, but its initialized name publishes the semantic scope at
+      // construction time.  Member variable-template parameters can be
+      // translated before class population attaches the declaration, so
+      // consume that exact typed edge instead of querying a detached
+      // statement's structural scope.
+      scope = variables.front()->get_scope();
+    } else if (owning_template != nullptr) {
+      scope = owning_template->get_scope();
+      // A template template parameter gets its scope from the declaration
+      // that it belongs to, which can still be missing.
+      const auto frame =
+          std::find_if(p_template_parameter_surface_stack.rbegin(),
+                       p_template_parameter_surface_stack.rend(),
+                       [](const TemplateParameterSurfaceFrame &surface) {
+                         return surface.pending_scope != nullptr;
+                       });
+      if (scope == nullptr &&
+          frame != p_template_parameter_surface_stack.rend())
+        scope = frame->pending_scope;
+    }
+    if (scope == nullptr) {
+      fprintf(stderr,
+              "REX_FRONTEND_INVARIANT[template-parameter-scope]: "
+              "parameter=%s has no exact owning semantic scope\n",
+              param_decl->getNameAsString().c_str());
+      ROSE_ABORT();
+    }
+    return scope;
+  };
+
   if (clang::TemplateTypeParmDecl *type_param =
           llvm::dyn_cast<clang::TemplateTypeParmDecl>(param_decl)) {
     is_abbreviated_placeholder_param = type_param->isImplicit();
@@ -22916,49 +22966,7 @@ SgTemplateParameter *ClangToSageTranslator::translateTemplateParameterImpl(
 
       ROSE_ASSERT(default_arg.getKind() == clang::TemplateArgument::Type);
       SgType *default_type = nullptr;
-      SgScopeStatement *default_semantic_scope = detached_semantic_scope;
-      if (SgTemplateVariableDeclaration *variable_template =
-              isSgTemplateVariableDeclaration(owning_template)) {
-        const SgInitializedNamePtrList &variables =
-            variable_template->get_variables();
-        if (variables.size() != 1 || variables.front() == nullptr ||
-            variables.front()->get_parent() != variable_template ||
-            variables.front()->get_scope() == nullptr) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[template-parameter-default-scope]: "
-                  "variable-template owner=%p does not publish one exact "
-                  "initialized-name semantic scope\n",
-                  static_cast<void *>(variable_template));
-          ROSE_ABORT();
-        }
-        // A variable declaration derives its structural scope from its
-        // parent, but its initialized name publishes the semantic scope at
-        // construction time.  Member variable-template parameters can be
-        // translated before class population attaches the declaration, so
-        // consume that exact typed edge instead of querying a detached
-        // statement's structural scope.
-        default_semantic_scope = variables.front()->get_scope();
-      } else if (owning_template != nullptr) {
-        default_semantic_scope = owning_template->get_scope();
-        // A template template parameter gets its scope from the declaration
-        // that it belongs to, which can still be missing.
-        const auto frame =
-            std::find_if(p_template_parameter_surface_stack.rbegin(),
-                         p_template_parameter_surface_stack.rend(),
-                         [](const TemplateParameterSurfaceFrame &surface) {
-                           return surface.pending_scope != nullptr;
-                         });
-        if (default_semantic_scope == nullptr &&
-            frame != p_template_parameter_surface_stack.rend())
-          default_semantic_scope = frame->pending_scope;
-      }
-      if (default_semantic_scope == nullptr) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[template-parameter-default-scope]: "
-                "parameter=%s has no exact owning semantic scope\n",
-                default_param->getNameAsString().c_str());
-        ROSE_ABORT();
-      }
+      SgScopeStatement *default_semantic_scope = template_scope();
       ++p_force_written_named_type_qualification_depth;
       default_type =
           translateTypeTemplateArgument(default_loc, default_semantic_scope);
@@ -22998,7 +23006,9 @@ SgTemplateParameter *ClangToSageTranslator::translateTemplateParameterImpl(
     SgType *type = nullptr;
     if (const clang::TypeSourceInfo *type_info =
             non_type_param->getTypeSourceInfo()) {
-      type = buildTypeFromTypeLoc(type_info->getTypeLoc());
+      type = buildTypeFromTypeLocWithSemanticOwner(
+          type_info->getTypeLoc(), template_scope(),
+          "non-type-template-parameter");
     } else {
       type = buildTypeFromQualifiedType(non_type_param->getType());
     }
