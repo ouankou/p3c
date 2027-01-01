@@ -91,6 +91,10 @@ void useConstantValues(const std::vector<SgStatement *> &regions);
 //! Replace the types that the nodes of a tree use according to a copy map.
 void projectTypes(SgNode *root, SgCopyHelp &bindings);
 
+//! Remove the signature that the source writes for a function, so that only its
+//! type is left.
+void forgetWrittenSignature(SgFunctionDeclaration *function);
+
 //! Keep what is noted about variables for the copies of them.  The copies can
 //! also replace the variables.
 void copyCaptures(const SgCopyHelp::copiedNodeMapType &copies, bool replace);

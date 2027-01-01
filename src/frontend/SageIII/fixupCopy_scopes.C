@@ -2169,10 +2169,14 @@ public:
       // Ownership transfer keeps the occurrence and its children. Only its
       // semantic edges change to the identities prepared for the destination.
       CanonicalizeCopiedType project(*this);
-      RoseAst syntax(source);
-      for (SgNode *node : syntax)
-        if (node == source || isSgType(node) == nullptr)
-          node->processDataMemberReferenceToPointers(&project);
+      std::vector<SgNode *> owned = {source};
+      // The traversal of a function type doesn't reach its parameters.
+      if (sourceFunction != nullptr && sourcePrototype)
+        owned.push_back(sourceFunction->get_argument_list());
+      for (SgNode *root : owned)
+        for (SgNode *node : RoseAst(root))
+          if (node == source || isSgType(node) == nullptr)
+            node->processDataMemberReferenceToPointers(&project);
       if (sourceFunction != nullptr && sourcePrototype)
         sourceFunction->get_argument_list()->validate_source_prototype();
       active_.erase(source);
