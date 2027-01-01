@@ -255,6 +255,70 @@ static void composed() {
   std::printf("composed %d\n", sum);
 }
 
+typedef struct {
+  int first;
+} unnamed;
+
+// Members of class templates with types that the template names
+namespace space {
+template <typename T> struct list {
+  typedef int size_type;
+  typedef T value_type;
+  typedef T row[2];
+  typedef T (*function)(T);
+  struct node {
+    T value;
+    typedef long deep;
+    deep wide() { return 4; }
+  };
+  T value;
+  row both;
+  size_type size() const { return 3; }
+  value_type get() const { return value; }
+  row &values() { return both; }
+  node first() { return {value}; }
+  static value_type same(value_type other) { return other; }
+  function call() { return &same; }
+  int sizes() {
+    int sum = 0;
+    list &other = *this;
+#pragma omp parallel num_threads(2) reduction(+ : sum)
+    {
+      decltype(this->size()) count = size();
+      decltype(other.get()) copy = other.get();
+      sum += count + copy;
+    }
+    return sum;
+  }
+};
+} // namespace space
+
+static void results() {
+  space::list<long> own = {2, {4, 5}};
+  unnamed object = {6};
+  std::vector<int> numbers(4, 3);
+  int sum = 0;
+#pragma omp parallel num_threads(2) firstprivate(own) reduction(+ : sum)
+  {
+    decltype(own.size()) count = own.size();
+    decltype(own.get()) value = own.get();
+    decltype(own.values()) row = own.values();
+    decltype(own.first()) node = own.first();
+    decltype(own.first().wide()) deep = 1;
+    decltype(own.call()) function = own.call();
+    decltype(own.get()) several[2] = {1, 2};
+    decltype(numbers.size()) elements = numbers.size();
+    decltype(numbers.begin()) position = numbers.begin();
+    decltype(object) other = object;
+    const decltype(own.size()) *pointer = &count;
+    row[1] += 1;
+    sum += count + value + own.both[1] + node.value + deep + function(7) +
+           several[1] + elements + *position + other.first + *pointer +
+           sizeof(several) + sizeof(count);
+  }
+  std::printf("results %d %d\n", sum, own.sizes());
+}
+
 int main() {
   copies();
   references();
@@ -265,6 +329,7 @@ int main() {
               boxed<double>().sum());
   constants<int>();
   composed();
+  results();
   std::printf("templates %d %g\n", in_template(2), in_template(0.5));
   return 0;
 }

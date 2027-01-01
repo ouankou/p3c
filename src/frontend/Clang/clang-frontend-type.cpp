@@ -195,6 +195,35 @@ bool namesImplicitConstant(const clang::Expr *expression) {
          !variable->getType()->isReferenceType();
 }
 
+// Whether a type names a typedef of a class template.  The typedefs of an
+// instance aren't in the tree, and Clang uses the one of the template itself if
+// its type doesn't depend on the parameters.
+bool namesTypedefOfTemplate(clang::QualType type) {
+  struct Finder : clang::RecursiveASTVisitor<Finder> {
+    bool VisitTypedefType(clang::TypedefType *name) {
+      for (const clang::DeclContext *owner = name->getDecl()->getDeclContext();
+           owner->isRecord(); owner = owner->getParent()) {
+        const auto *instance =
+            llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(owner);
+        if (owner->isDependentContext() ||
+            (instance != nullptr && !instance->isExplicitSpecialization()))
+          return false;
+      }
+      return true;
+    }
+  };
+  return !Finder().TraverseType(type);
+}
+
+// The type that a `decltype` means, as the declarations of the operand write it
+// if possible.
+clang::QualType resultOfDecltype(const clang::DecltypeType *type) {
+  const clang::QualType result = type->getUnderlyingType();
+  return !result.isNull() && namesTypedefOfTemplate(result)
+             ? result.getCanonicalType()
+             : result;
+}
+
 SgType *requireExactDecltypeSemanticBase(
     const clang::DecltypeType *decltype_type, SgExpression *expression,
     SgType *translated_underlying_type, const char *context) {
@@ -3559,7 +3588,7 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
       const bool is_gnu_decltype =
           decltypeTypeLocUsesGNUKeyword(decltype_loc, *p_compiler_instance);
       SgType *sg_underlying_type = nullptr;
-      clang::QualType underlying_type = decltype_type->getUnderlyingType();
+      clang::QualType underlying_type = resultOfDecltype(decltype_type);
       if (!underlying_type.isNull()) {
         sg_underlying_type = buildTypeFromQualifiedType(underlying_type);
       }
@@ -6465,7 +6494,7 @@ bool ClangToSageTranslator::VisitComplexType(clang::ComplexType *complex_type,
 bool ClangToSageTranslator::VisitDecltypeType(
     clang::DecltypeType *decltype_type, SgNode **node) {
 
-  clang::QualType underlying_type = decltype_type->getUnderlyingType();
+  clang::QualType underlying_type = resultOfDecltype(decltype_type);
   SgType *sg_underlying_type = nullptr;
   if (!underlying_type.isNull()) {
     sg_underlying_type = buildTypeFromQualifiedType(underlying_type);
