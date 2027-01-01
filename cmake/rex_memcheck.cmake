@@ -117,6 +117,15 @@ if(ROSE_VALGRIND_REQUESTED)
   endforeach()
   unset(_rose_utility)
   unset(_rose_utility_variable)
+  # Tests of the OpenMP lowering compare a program with the one that the
+  # compiler alone builds from the same source. No part of the latter comes from
+  # p3c.
+  set(_rose_openmp_tests
+      "${CMAKE_BINARY_DIR}/tests/nonsmoke/functional/CompileTests/OpenMP_tests")
+  list(APPEND _rose_memcheck_trace_children_skip
+    "${_rose_openmp_tests}/lowering_cpu/test-output/*/orig.exe"
+    "${_rose_openmp_tests}/test-output/program_*/expected")
+  unset(_rose_openmp_tests)
   list(REMOVE_DUPLICATES _rose_memcheck_trace_children_skip)
   list(JOIN _rose_memcheck_trace_children_skip "," _rose_memcheck_trace_children_skip_arg)
   set(ROSE_CTEST_MEMCHECK_OPTIONS "--leak-check=full --show-leak-kinds=definite,indirect,possible --errors-for-leak-kinds=definite,indirect,possible --error-exitcode=1 --max-stackframe=2047456 --num-callers=32 --trace-children=yes --trace-children-skip=${_rose_memcheck_trace_children_skip_arg} --trace-children-skip-by-arg=*gtest_internal_run_death_test*")
