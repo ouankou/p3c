@@ -1907,7 +1907,8 @@ $CLASSNAME();
 explicit $CLASSNAME(int symbolTableSize);
 void insert_type(const SgName &, SgType *);
 
-SgType *lookup_type(const SgName &);
+//! Searches without writing anything, so several threads can do it.
+SgType *lookup_type(const SgName &) const;
 
 void remove_type(const SgName &);
 
@@ -13835,22 +13836,18 @@ void SgTypeTable::remove_type(const SgName &n) {
   p_type_table->remove_function_type(n);
 }
 
-SgType *SgTypeTable::lookup_type(const SgName &n) {
-
+SgType *SgTypeTable::lookup_type(const SgName &n) const {
   ROSE_ASSERT(p_type_table != NULL);
 
-  SgSymbol *symbol = p_type_table->find_function_type(n);
-
-  SgFunctionTypeSymbol *fsymb = isSgFunctionTypeSymbol(symbol);
-
-  SgType *returnType = NULL;
-
-  if (fsymb != NULL) {
-    returnType = fsymb->get_type();
-    ROSE_ASSERT(returnType != NULL);
+  // The searches of SgSymbolTable remember their position in the table.
+  const auto range = p_type_table->get_table()->equal_range(n);
+  for (auto entry = range.first; entry != range.second; ++entry) {
+    if (const auto *symbol = isSgFunctionTypeSymbol(entry->second)) {
+      ROSE_ASSERT(symbol->get_type() != NULL);
+      return symbol->get_type();
+    }
   }
-
-  return returnType;
+  return NULL;
 }
 
 SOURCE_TYPE_TABLE_END
