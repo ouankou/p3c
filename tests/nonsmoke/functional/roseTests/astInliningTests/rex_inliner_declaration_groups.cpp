@@ -82,6 +82,46 @@ static int withUnusedVariable() {
   return used;
 }
 
+// A label belongs to one statement, and the block behind it isn't one of the
+// source: the variables stay known after it.
+static int behindLabels(int x) {
+  int sum = 0;
+  switch (x) {
+  case 1:
+  case 2:
+    int a = next(x), b = twice(a);
+    sum = 10 * a + b;
+    break;
+  }
+  switch (x) {
+  default:
+    int c = twice(x), *p = &c;
+    sum += *p;
+  }
+  switch (x) {
+  case 2: {
+    int d = next(1), e = twice(d);
+    sum += d + e;
+  }
+  }
+  // One variable leaves its label, too.
+  int round = 0;
+again:
+  int f = next(round);
+  sum += f;
+  if (++round < 3)
+    goto again;
+  switch (x) {
+  case 1:
+  one:
+    int g = twice(round);
+    sum += g;
+    if (++round < 5)
+      goto one;
+  }
+  return sum;
+}
+
 int main() {
   int failures = 0;
   failures += inBlock() != 237;
@@ -93,5 +133,6 @@ int main() {
   failures += withOrder() != 7678;
   failures += withTypes() != 1238;
   failures += withUnusedVariable() != 2;
+  failures += behindLabels(1) != 46 || behindLabels(2) != 52;
   return failures;
 }
