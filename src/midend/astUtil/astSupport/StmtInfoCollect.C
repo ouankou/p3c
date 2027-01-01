@@ -147,7 +147,9 @@ void StmtInfoCollect::AppendFuncCallArguments(AstInterface &fa,
   if (callee != 0) {
     *callee = AstNodePtrImpl(p_callee).get_ptr();
   }
-  auto *constructor = isSgConstructorInitializer(p_callee.get_ptr());
+  auto *constructor = AstInterfaceImpl::IsConstructorCall(fc.get_ptr())
+                          ? isSgConstructorInitializer(p_callee.get_ptr())
+                          : nullptr;
   const bool incoming =
       constructor != nullptr &&
       constructor->get_argument_source() !=
@@ -211,14 +213,14 @@ void StmtInfoCollect::AppendFuncCallWrite(AstInterface &fa,
               << std::endl;
     ROSE_ABORT();
   }
-  if (auto *reference = isSgNonrealRefExp(callee.get_ptr());
-      reference != nullptr &&
-      isSgNonrealType(reference->get_type()->stripTypedefsAndModifiers()) !=
-          nullptr) {
+  if (AstInterfaceImpl::IsDependentCall(fc.get_ptr())) {
     // Overload resolution for a dependent call occurs at instantiation.  Every
     // memory-bearing operand is therefore a potential non-const reference
     // argument.  Preserve that exact language boundary conservatively instead
-    // of inventing unavailable formal parameter types.
+    // of inventing unavailable formal parameter types.  The call of an object
+    // can change the object, too.
+    if (isSgNonrealRefExp(callee.get_ptr()) == nullptr)
+      args.push_back(callee);
     for (const AstNodePtr &argument : args) {
       AstInterface::AstNodeList refs;
       fa.IsMemoryAccess(argument, &refs);
@@ -661,7 +663,7 @@ void StmtSideEffectCollect::AppendFuncCall(AstInterface &fa,
       isSgTemplateMemberFunctionRefExp(calleeNode) != nullptr ||
       isSgNonrealRefExp(calleeNode) != nullptr;
   const bool constructorCall =
-      isSgConstructorInitializer(calleeNode) != nullptr;
+      AstInterfaceImpl::IsConstructorCall(fc.get_ptr());
   // Any expression can give the function: `table[i++](x)`.  It is evaluated
   // like the arguments.  The name of a function isn't an object that is read.
   if (!directCallableIdentity && !constructorCall)

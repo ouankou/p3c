@@ -83,6 +83,13 @@ public:
   //! puts it ahead of the arguments.  Other calls have none.
   static std::optional<SgNode *> ObjectOfCall(SgNode *callee);
 
+  //! Is this the call of a constructor? `T(n)(x)` calls the created object.
+  static bool IsConstructorCall(SgNode *call);
+
+  //! Does only an instance of the template around the call know which function
+  //! it calls? Then the callee has no function type.
+  static bool IsDependentCall(SgNode *call);
+
   /*QY: if yes, set ivar,lb,ub,step, and body accordingly */
   static bool IsFortranLoop(const SgNode *s, SgNode **ivar = 0, SgNode **lb = 0,
                             SgNode **ub = 0, SgNode **step = 0,

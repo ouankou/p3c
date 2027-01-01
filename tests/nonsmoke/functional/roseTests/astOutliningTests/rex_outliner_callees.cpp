@@ -122,6 +122,48 @@ static bool parameters() {
          rows[1][0] == 7;
 }
 
+struct Sum {
+  int value;
+  explicit Sum(int start) : value(start) {}
+  int operator()(int &number) { return value += number++; }
+};
+
+template <typename Callable> struct Holder {
+  Callable call;
+};
+
+// Only an instance knows which functions these are.
+template <typename Callable, typename Number>
+static bool objects(Callable object, Number number) {
+  Callable list[2] = {Callable(1), Callable(2)}, *pointer = &object;
+  Holder<Callable> holder = {Callable(0)};
+  int sum = 0;
+#pragma rose_outline
+  {
+    auto add = [&sum](Number value) { sum += value; };
+    auto next = [](Number &value) { ++value; };
+    add(object(number));
+    add((*pointer)(number));
+    add(list[1](number));
+    add(Callable(3)(number));
+    add(Sum(number)(number));
+    add([](Number value) { return 2 * value; }(number));
+    next(number);
+    add(holder.call(number));
+  }
+  return sum == 45 && number == 8 && object.value == 3 && list[1].value == 5 &&
+         holder.call.value == 7;
+}
+
+template <typename Callable> static bool parameter(Callable call) {
+  int sum = 0;
+#pragma rose_outline
+  { sum += call(1) + (*call)(2); }
+  return sum == 6;
+}
+
+static bool templates() { return objects(Sum(0), 1) && parameter(twice); }
+
 static int calls;
 static void call() { ++calls; }
 
@@ -133,7 +175,7 @@ static bool without_variables() {
 
 int main() {
   return names() && elements() && members() && operations() && parameters() &&
-                 without_variables()
+                 templates() && without_variables()
              ? 0
              : 1;
 }
