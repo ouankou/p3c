@@ -18,6 +18,8 @@ public:
     std::string name;
     // Null if no "<" follows the name. The arguments belong to the caller.
     const SgTemplateArgumentPtrList *template_arguments = nullptr;
+    // Whether "template" stands in front of the name
+    bool has_template_keyword = false;
   };
 
   // A declarative directive describes a function, whose class and template
@@ -142,8 +144,10 @@ private:
     int parameter_position = 0;
     // The block that declares a function with the name, without "using"
     SgScopeStatement *block = nullptr;
-    // Whether only an instance of a template tells the meaning. The symbols are
-    // the templates whose arguments are written last, if there are any.
+    // Whether only an instance of a template tells the meaning: an instance of
+    // one around the directive, or one that the program uses only in
+    // directives, which the tree doesn't have. The symbols are what the
+    // templates have under this name, if p3c can know that.
     bool is_dependent = false;
   };
 

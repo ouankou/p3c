@@ -18979,6 +18979,10 @@ string NameQualificationTraversal::setNameQualificationSupport(
                     : globalUnparseToString(&nrdecl->get_tpl_args(), &info,
                                             &nameQualifications);
           }
+          auto *outer = isSgDeclarationScope(nrdecl->get_parent());
+          if (nrdecl->get_has_template_keyword() && outer != nullptr &&
+              isSgNonrealDecl(SageBuilder::getDeclarationScopeOwner(outer)))
+            scope_name = "template " + scope_name;
           skip_over_scope = false;
           ASSERT_not_null(nrdecl->get_scope());
           next_scope = nrdecl->get_scope();

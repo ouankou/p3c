@@ -308,6 +308,7 @@ RoupExpressions::Name::Name(const RoupExpressions &expressions,
   for (size_t index = 0; index < name.segments.count; ++index) {
     const RoupNameSegment &segment = name.segments.items[index];
     DirectiveNames::Component component{stringOf(segment.identifier)};
+    component.has_template_keyword = segment.has_template_keyword;
     if (segment.template_arguments != nullptr) {
       SgTemplateArgumentPtrList &arguments = arguments_.emplace_back();
       component.template_arguments = &arguments;

@@ -4,6 +4,7 @@
 #include "Cxx_Grammar.h"
 #include "ROSE_ASSERT.h"
 
+#include <algorithm>
 #include <unordered_set>
 
 namespace Rose {
@@ -145,15 +146,28 @@ inline bool isDependentValue(SgExpression *expression) {
   if (isSgTemplateParameterVal(expression) != nullptr ||
       isSgNonrealRefExp(expression) != nullptr)
     return true;
+  SgType *named = nullptr;
   if (auto *size = isSgSizeOfOp(expression))
-    if (size->get_operand_type() != nullptr &&
-        isDependentType(size->get_operand_type()))
-      return true;
+    named = size->get_operand_type();
+  else if (auto *alignment = isSgAlignOfOp(expression))
+    named = alignment->get_operand_type();
+  else if (auto *cast = isSgCastExp(expression))
+    named = cast->get_type();
+  if (named != nullptr && isDependentType(named))
+    return true;
   for (SgNode *child : expression->get_traversalSuccessorContainer())
     if (auto *operand = isSgExpression(child))
       if (isDependentValue(operand))
         return true;
   return false;
+}
+
+// An argument that is a value has a type, too.
+inline bool isDependentArgument(SgTemplateArgument *argument) {
+  return (argument->get_type() != nullptr &&
+          isDependentType(argument->get_type())) ||
+         (argument->get_expression() != nullptr &&
+          isDependentValue(argument->get_expression()));
 }
 
 // Whether a type is a parameter of a template or depends on one
@@ -200,13 +214,9 @@ inline bool isDependentType(SgType *type) {
   auto *instance = isSgTemplateInstantiationDecl(class_type->get_declaration());
   if (instance == nullptr)
     return false;
-  for (SgTemplateArgument *argument : instance->get_semanticTemplateArguments())
-    if ((argument->get_type() != nullptr &&
-         isDependentType(argument->get_type())) ||
-        (argument->get_expression() != nullptr &&
-         isDependentValue(argument->get_expression())))
-      return true;
-  return false;
+  const SgTemplateArgumentPtrList &arguments =
+      instance->get_semanticTemplateArguments();
+  return std::any_of(arguments.begin(), arguments.end(), isDependentArgument);
 }
 
 // The type that a pointer to a function points to when an operand of this type

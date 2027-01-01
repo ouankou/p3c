@@ -511,6 +511,8 @@ add_rex_omp_program_roundtrip_test(rex_omp_lowering_preprocessor_conditionals.c 
 add_rex_omp_program_roundtrip_test(rex_omp_lowering_loop_pragmas.c ast)
 add_rex_omp_program_roundtrip_test(rex_omp_lowering_loop_pragmas.c json)
 add_rex_omp_program_roundtrip_test(rex_omp_lowering_dependent_clauses.cpp json)
+add_rex_omp_program_roundtrip_test(rex_omp_lowering_template_arguments.cpp ast)
+add_rex_omp_program_roundtrip_test(rex_omp_lowering_template_arguments.cpp json)
 # These end blocks with the statement of a directive.
 add_rex_omp_program_roundtrip_test(rex_openmp_token_statements.c tokens)
 add_rex_omp_program_roundtrip_test(rex_openmp_token_statements.cpp tokens)
@@ -686,6 +688,7 @@ foreach(_input
     rex_openmp_operators.cpp
     rex_openmp_overloaded_calls.cpp
     rex_openmp_rewritten_comparisons.cpp
+    rex_openmp_template_arguments.cpp
     rex_openmp_unknown_bounds.cpp
     rex_openmp_used_functions.cpp
     rex_openmp_vectors.cpp)
