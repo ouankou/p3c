@@ -74,6 +74,16 @@ expandedQualification(clang::NestedNameSpecifier qualifier,
   return result;
 }
 
+// Whether a qualifier is like `decltype(object)::`. It can lead to a class
+// without a name, so only its own text can be written.
+inline bool hasDecltype(clang::NestedNameSpecifier qualifier) {
+  for (; qualifier; qualifier = nestedNameSpecifierPrefix(qualifier))
+    if (qualifier.getKind() == clang::NestedNameSpecifier::Kind::Type &&
+        llvm::isa<clang::DecltypeType>(qualifier.getAsType()))
+      return true;
+  return false;
+}
+
 inline bool sourceQualificationMatchesSemanticIdentity(
     const SourceQualification &qualification,
     clang::NestedNameSpecifier semantic_identity, bool global,
