@@ -3153,6 +3153,8 @@ protected:
   SgVariableSymbol *
   templateParameterObject(clang::TemplateParamObjectDecl *object);
   SgExpression *buildConstantReference(clang::ValueDecl *decl);
+  SgExpression *buildIntegralConstant(const llvm::APSInt &value,
+                                      clang::QualType type);
   SgExpression *buildConstantValue(const clang::APValue &value,
                                    clang::QualType type);
   void setConvertedArguments(const clang::TemplateArgumentListInfo &written,

@@ -7596,6 +7596,38 @@ ClangToSageTranslator::buildConstantReference(clang::ValueDecl *decl) {
   return nullptr;
 }
 
+// Numbers don't convert to enumerations: red, (color)3
+SgExpression *
+ClangToSageTranslator::buildIntegralConstant(const llvm::APSInt &value,
+                                             clang::QualType type) {
+  SgType *value_type =
+      requireExactType(buildTypeFromQualifiedType(type),
+                       "constant-integral-type", type.getTypePtrOrNull());
+  const auto build = [this, &value](SgType *number_type) {
+    SgExpression *number = buildIntegralTemplateArgExpr(value, number_type);
+    publishCanonicalSemanticExpressionSourceProvenance(
+        number, "semantic-template-integral-value");
+    return number;
+  };
+  const clang::EnumDecl *enumeration = type->getAsEnumDecl();
+  if (enumeration == nullptr)
+    return build(value_type);
+  for (clang::EnumConstantDecl *enumerator : enumeration->enumerators())
+    if (llvm::APSInt::isSameValue(enumerator->getInitVal(), value))
+      return buildConstantReference(enumerator);
+  const clang::QualType number_type = enumeration->getIntegerType();
+  SgCastExp *constant = SageBuilder::buildCastExp_nfi(
+      build(requireExactType(buildTypeFromQualifiedType(number_type),
+                             "constant-integral-type",
+                             number_type.getTypePtrOrNull())),
+      value_type, SgCastExp::e_C_style_cast,
+      SgCastExp::e_semantic_conversion_IntegralCast,
+      SgCastExp::e_value_category_prvalue, {}, value_type);
+  publishCanonicalSemanticExpressionSourceProvenance(
+      constant, "semantic-template-enumeration-value");
+  return constant;
+}
+
 // The members of a class or the elements of an array
 SgExprListExp *
 ClangToSageTranslator::buildConstantMembers(const clang::APValue &value,
@@ -7747,13 +7779,8 @@ ClangToSageTranslator::buildConstantValue(const clang::APValue &value,
                                                        "constant-object");
     return object;
   }
-  if (value.isInt()) {
-    SgExpression *expression =
-        buildIntegralTemplateArgExpr(value.getInt(), value_type);
-    publishCanonicalSemanticExpressionSourceProvenance(
-        expression, "semantic-template-structural-integral");
-    return expression;
-  }
+  if (value.isInt())
+    return buildIntegralConstant(value.getInt(), type);
   if (value.isFloat()) {
     SgExpression *expression = nullptr;
     if (isSgTypeFloat(value_type)) {
@@ -8115,7 +8142,7 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
         buildTypeFromQualifiedType(integral_type),
         "template-argument-integral-type", integral_type.getTypePtrOrNull());
 
-    SgValueExp *value_expr = buildIntegralTemplateArgExpr(value, int_type);
+    SgExpression *value_expr = buildIntegralConstant(value, integral_type);
     if (value_expr == nullptr ||
         SageInterface::containsUnknownType(value_expr->get_type()) ||
         !SageInterface::isEquivalentType(value_expr->get_type(), int_type)) {
@@ -8128,8 +8155,6 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
               static_cast<void *>(int_type));
       ROSE_ABORT();
     }
-    publishCanonicalSemanticExpressionSourceProvenance(
-        value_expr, "semantic-template-integral-value");
     sg_arg = new SgTemplateArgument(SgTemplateArgument::nontype_argument,
                                     false /*isArrayBoundUnknownType*/, int_type,
                                     value_expr, nullptr, explicitlySpecified);
