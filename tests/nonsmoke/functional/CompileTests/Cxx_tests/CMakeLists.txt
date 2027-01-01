@@ -9684,6 +9684,7 @@ foreach(_source
   rex_frontend_trailing_macros
   rex_frontend_type_operands
   rex_frontend_type_transforms
+  rex_frontend_typedef_named_classes
   rex_frontend_unsigned_constructions
   rex_frontend_user_defined_literal_classes
   rex_frontend_using_lists

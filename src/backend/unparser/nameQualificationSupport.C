@@ -15729,8 +15729,9 @@ NameQualificationTraversal::evaluateInheritedAttribute(
 
   if (SgAggregateInitializer *aggregateInitializer =
           isSgAggregateInitializer(n)) {
-    // A compound literal writes the type between its parentheses; any other
-    // initializer can only write the name of its class.
+    // A compound literal writes the type between its parentheses, `name{1}`
+    // that of its class. Without a name in front of them, braces have a type,
+    // too, but don't write it.
     SgType *writtenType = aggregateInitializer->get_type();
     ASSERT_not_null(writtenType);
     if (aggregateInitializer->get_source_form() ==
@@ -15741,7 +15742,10 @@ NameQualificationTraversal::evaluateInheritedAttribute(
       ASSERT_not_null(literal);
       writtenType = literal->get_cxx_source_type();
       ASSERT_not_null(writtenType);
-    } else if (isSgClassType(writtenType) == nullptr) {
+    } else if (isSgClassType(writtenType) == nullptr ||
+               aggregateInitializer->get_source_form() !=
+                   SgAggregateInitializer::
+                       e_aggregate_initializer_source_typed_braced) {
       writtenType = nullptr;
     }
 
