@@ -5,40 +5,10 @@ namespace AstJson {
 
 const char *const kFormat = "rex-sage-ast-json";
 
-namespace {
-
-struct JsonKeyVocabulary {
-  std::unordered_map<std::string, std::unique_ptr<JsonKey::Spelling>> spellings;
-  std::vector<JsonKey::Spelling *> ordered;
-};
-
-JsonKeyVocabulary &jsonKeyVocabulary() {
+JsonKey::JsonKey(const std::string &text) : prefix_(prefixOf(text)) {
   // Spellings are never released: members anywhere may refer to them.
-  static auto *vocabulary = new JsonKeyVocabulary();
-  return *vocabulary;
-}
-
-} // namespace
-
-JsonKey::JsonKey(const std::string &text) {
-  JsonKeyVocabulary &vocabulary = jsonKeyVocabulary();
-  const auto found = vocabulary.spellings.find(text);
-  if (found != vocabulary.spellings.end()) {
-    spelling_ = found->second.get();
-    return;
-  }
-  auto spelling = std::make_unique<Spelling>(Spelling{text, 0});
-  Spelling *added = spelling.get();
-  vocabulary.spellings.emplace(text, std::move(spelling));
-  auto position =
-      std::lower_bound(vocabulary.ordered.begin(), vocabulary.ordered.end(),
-                       added, [](const Spelling *lhs, const Spelling *rhs) {
-                         return lhs->text < rhs->text;
-                       });
-  position = vocabulary.ordered.insert(position, added);
-  for (; position != vocabulary.ordered.end(); ++position)
-    (*position)->rank = position - vocabulary.ordered.begin();
-  spelling_ = added;
+  static auto *vocabulary = new std::unordered_set<std::string>();
+  spelling_ = &*vocabulary->insert(text).first;
 }
 
 void appendCanonicalJson(std::ostream &out, const JsonValue &value) {
