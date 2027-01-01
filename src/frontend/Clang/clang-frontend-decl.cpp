@@ -4664,6 +4664,7 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
   const bool scans_macro_spelling_terminator =
       declaration_spelling_end.isValid() && begin == declaration_spelling_end &&
       end == declaration_spelling_end;
+  const clang::TypeSourceInfo *type_source = nullptr;
   if (!scans_macro_spelling_terminator) {
     if (const clang::VarDecl *variable =
             llvm::dyn_cast_or_null<clang::VarDecl>(decl);
@@ -4730,7 +4731,6 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
         }
       }
     }
-    const clang::TypeSourceInfo *type_source = nullptr;
     if (const clang::DeclaratorDecl *declarator =
             llvm::dyn_cast_or_null<clang::DeclaratorDecl>(decl)) {
       type_source = declarator->getTypeSourceInfo();
@@ -5052,10 +5052,17 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
     const clang::FunctionDecl *pattern =
         function != nullptr ? function->getTemplateInstantiationPattern()
                             : nullptr;
-    const ClangDeclAttrSnapshot attributes =
+    ClangDeclAttrSnapshot attributes =
         clangDeclAttrs(pattern != nullptr ? pattern : decl);
-    for (const clang::Attr *raw_attribute : attributes) {
-      const clang::Attr *attribute = raw_attribute;
+    // Those of its type can follow the name, too.
+    for (clang::TypeLoc type = type_source != nullptr
+                                   ? type_source->getTypeLoc()
+                                   : clang::TypeLoc();
+         !type.isNull(); type = type.getNextTypeLoc())
+      if (auto attributed = type.getAs<clang::AttributedTypeLoc>();
+          attributed && attributed.getAttr() != nullptr)
+        attributes.push_back(attributed.getAttr());
+    for (const clang::Attr *attribute : attributes) {
       if (attribute == nullptr) {
         fprintf(stderr,
                 "REX_FRONTEND_INVARIANT[declaration-terminator]: declaration "
