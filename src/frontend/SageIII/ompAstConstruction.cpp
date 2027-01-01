@@ -186,6 +186,8 @@ void joinBody(SgPragmaDeclaration *begin, SgPragmaDeclaration *end) {
 }
 
 void Directives::convert() const {
+  // Each deletion searches the whole AST for references.
+  SageInterface::DeletionBatch discarded;
   // A directive can be the body of the one before it.
   for (auto entry = directives_.rbegin(); entry != directives_.rend();
        ++entry) {
