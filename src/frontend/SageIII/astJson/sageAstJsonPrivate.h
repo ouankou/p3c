@@ -2241,10 +2241,6 @@ void writeFile(const std::filesystem::path &path, const std::string &content);
 std::string readFile(const std::filesystem::path &path);
 AstFileRecord parseAstFileJson(const std::string &json,
                                const std::string &expected_checkpoint);
-void writeSemanticSignature(std::ostream &out, const AstFileRecord &ast);
-std::string semanticSignature(const AstFileRecord &ast);
-bool semanticSignatureEquals(const AstFileRecord &ast,
-                             const std::string &signature);
 std::filesystem::path checkpointPath(SgSourceFile *file, Checkpoint checkpoint,
                                      const Options &options);
 void replaceFileInProject(SgSourceFile *old_file, SgSourceFile *new_file);
