@@ -29754,6 +29754,15 @@ bool SageInterface::cxxSourceTypeMatchesSemanticType(const SgType *source,
     SgConstVolatileModifier source_cv;
     if (isSgArrayType(peelCxxTypeCv(source, source_cv)) != nullptr)
       return cxxArrayTypeMatches(source, semantic);
+    SgType *unqualified =
+        Rose::AST::unqualifiedType(const_cast<SgType *>(source));
+    if (unqualified != source) {
+      auto *object = const_cast<SgType *>(semantic);
+      return Rose::AST::qualifiersOf(const_cast<SgType *>(source)) ==
+                 Rose::AST::qualifiersOf(object) &&
+             cxxSourceTypeMatchesSemanticType(
+                 unqualified, Rose::AST::unqualifiedType(object));
+    }
     const SgModifierType *semanticModifier = isSgModifierType(semantic);
     return semanticModifier != nullptr &&
            sourceModifier->get_typeModifier() ==
@@ -30442,9 +30451,17 @@ bool equivalentType(const SgType *lhs, const SgType *rhs,
   SgModifierType *X_modifierType = isSgModifierType(X_element_type);
   SgModifierType *Y_modifierType = isSgModifierType(Y_element_type);
 
+  if (X_modifierType != nullptr && X_modifierType == Y_modifierType &&
+      comparison == nullptr)
+    return true;
+  SgType *X_unqualified = Rose::AST::unqualifiedType(X_element_type);
+  SgType *Y_unqualified = Rose::AST::unqualifiedType(Y_element_type);
+  if (X_unqualified != X_element_type || Y_unqualified != Y_element_type)
+    return Rose::AST::qualifiersOf(X_element_type) ==
+               Rose::AST::qualifiersOf(Y_element_type) &&
+           equivalentType(X_unqualified, Y_unqualified, comparison);
+
   if (X_modifierType != NULL && Y_modifierType != NULL) {
-    if (X_modifierType == Y_modifierType && comparison == nullptr)
-      return true;
     if (X_modifierType->get_typeModifier() ==
             Y_modifierType->get_typeModifier() &&
         equivalentTypeOperand(X_modifierType->get_vector_size_expression(),

@@ -1411,6 +1411,19 @@ TEST(TypeEquivalence, Modifiers) {
   ROSE_ASSERT(copied == extended->get_typeModifier());
   copied.unsetVectorType();
   ROSE_ASSERT(!copied.isVectorType() && !copied.isExtendedVectorType());
+  // A modifier can have the size of a vector and its qualifiers.
+  auto both = std::make_unique<SgModifierType>(base);
+  both->get_typeModifier() = four->get_typeModifier();
+  both->get_typeModifier().get_constVolatileModifier().setConst();
+  requireDistinct(both.get(), four.get());
+  eight->get_typeModifier().get_constVolatileModifier().setConst();
+  requireDistinct(both.get(), eight.get());
+  ROSE_ASSERT(!SageInterface::cxxSourceTypeMatchesSemanticType(both.get(),
+                                                               eight.get()));
+  eight->get_typeModifier() = both->get_typeModifier();
+  ROSE_ASSERT(SageInterface::isEquivalentType(both.get(), eight.get()));
+  ROSE_ASSERT(
+      SageInterface::cxxSourceTypeMatchesSemanticType(both.get(), eight.get()));
 
   std::vector<std::unique_ptr<SgModifierType>> spaces;
   const auto add = [&](SgTypeModifier::address_space_enum space,

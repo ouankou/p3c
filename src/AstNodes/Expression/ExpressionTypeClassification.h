@@ -81,10 +81,10 @@ inline SgType *unspelledType(SgType *type) {
   }
 }
 
+// Whether a modifier only has qualifiers.  The one of a vector has its size,
+// and the type isn't the same without it.
 inline bool isQualifier(const SgTypeModifier &modifier) {
-  const SgConstVolatileModifier &cv = modifier.get_constVolatileModifier();
-  return cv.isConst() || cv.isVolatile() || modifier.isRestrict() ||
-         modifier.isAtomic() || modifier.haveAddressSpace();
+  return !modifier.isIdentity() && !modifier.isVectorType();
 }
 
 // The type without its qualifiers.  It stays a vector, for example.
@@ -97,6 +97,35 @@ inline SgType *unqualifiedType(SgType *type) {
     type = modified != nullptr ? modified->get_base_type() : spelledType(type);
     if (modified != nullptr)
       result = type;
+  }
+  return result;
+}
+
+// All qualifiers of the type in one modifier.  They can come from several
+// places, as in `volatile name` for `typedef const int name`.
+inline SgTypeModifier qualifiersOf(SgType *type) {
+  SgTypeModifier result;
+  while (type != nullptr) {
+    auto *modified = isSgModifierType(type);
+    if (modified == nullptr) {
+      type = spelledType(type);
+      continue;
+    }
+    const SgTypeModifier &modifier = modified->get_typeModifier();
+    if (!isQualifier(modifier))
+      break;
+    if (modifier.get_constVolatileModifier().isConst())
+      result.get_constVolatileModifier().setConst();
+    if (modifier.get_constVolatileModifier().isVolatile())
+      result.get_constVolatileModifier().setVolatile();
+    if (modifier.isRestrict())
+      result.setRestrict();
+    if (modifier.isAtomic())
+      result.setAtomic();
+    if (modifier.haveAddressSpace())
+      result.setAddressSpace(modifier.get_address_space(),
+                             modifier.get_address_space_value());
+    type = modified->get_base_type();
   }
   return result;
 }

@@ -2040,20 +2040,20 @@ bool $CLASSNAME::isConst() const {
   return p_modifier == e_const || p_modifier == e_const_volatile;
 }
 void $CLASSNAME::setConst() {
-  p_modifier = (p_modifier == e_volatile) ? e_const_volatile : e_const;
+  p_modifier = isVolatile() ? e_const_volatile : e_const;
 }
 void $CLASSNAME::unsetConst() {
-  p_modifier = (p_modifier == e_const_volatile) ? e_volatile : e_default;
+  p_modifier = isVolatile() ? e_volatile : e_default;
 }
 
 bool $CLASSNAME::isVolatile() const {
   return p_modifier == e_volatile || p_modifier == e_const_volatile;
 }
 void $CLASSNAME::setVolatile() {
-  p_modifier = (p_modifier == e_const) ? e_const_volatile : e_volatile;
+  p_modifier = isConst() ? e_const_volatile : e_volatile;
 }
 void $CLASSNAME::unsetVolatile() {
-  p_modifier = (p_modifier == e_const_volatile) ? e_const : e_default;
+  p_modifier = isConst() ? e_const : e_default;
 }
 
 string $CLASSNAME::displayString() const {
