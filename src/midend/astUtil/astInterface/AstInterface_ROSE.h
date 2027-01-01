@@ -7,6 +7,8 @@
 
 #include <list>
 
+#include <optional>
+
 #include <string>
 
 class SgNode;
@@ -75,6 +77,11 @@ public:
   SgNode *CreateFunctionCall(SgNode *func, AstNodeList::const_iterator,
                              AstNodeList::const_iterator e);
   static bool IsFunctionCall(SgNode *s, SgNode **func, AstNodeList *args);
+
+  //! Returns the object through which a call names the function, as in
+  //! `object.call()`, or null for `call()` in a member function. IsFunctionCall
+  //! puts it ahead of the arguments.  Other calls have none.
+  static std::optional<SgNode *> ObjectOfCall(SgNode *callee);
 
   /*QY: if yes, set ivar,lb,ub,step, and body accordingly */
   static bool IsFortranLoop(const SgNode *s, SgNode **ivar = 0, SgNode **lb = 0,

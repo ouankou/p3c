@@ -19,6 +19,20 @@ struct rex_point {
 };
 int rex_point::rex_count = 5;
 
+// Static member function templates
+template <typename rex_type> struct rex_functions {
+  template <int rex_value> static int rex_constant() { return rex_value; }
+  template <int rex_value> static void rex_add(rex_type &rex_sum) {
+    rex_sum += rex_value;
+  }
+  template <typename rex_other> static int rex_size(rex_other);
+};
+template <typename rex_type>
+template <typename rex_other>
+int rex_functions<rex_type>::rex_size(rex_other) {
+  return sizeof(rex_other);
+}
+
 int main() {
   rex_point rex_object = {1, 2.0};
   int rex_result = 0;
@@ -42,5 +56,19 @@ int main() {
   }
   if (rex_result != 3)
     return 2;
+
+  rex_functions<int> rex_functions_object;
+#pragma rose_outline
+  {
+    int (*rex_pointer)() = &rex_functions<int>::rex_constant<4>;
+    rex_result = rex_functions<int>::rex_constant<1>() + rex_pointer() +
+                 rex_functions_object.rex_constant<2>() +
+                 rex_functions<int>::rex_size('a') +
+                 rex_functions<int>::rex_size<char>(1);
+    rex_functions<int>::rex_add<10>(rex_result);
+    rex_functions_object.rex_add<20>(rex_result);
+  }
+  if (rex_result != 39)
+    return 4;
   return rex_object.rex_sizes() == 4 ? 0 : 3;
 }

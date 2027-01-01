@@ -66,11 +66,7 @@ bool CPPAstInterface ::IsMemberFunctionCall(const AstNodePtr &_s,
   auto *declaration = isSgMemberFunctionDeclaration(called);
   if (declaration == nullptr)
     return false;
-  const bool hasObjectArgument =
-      isSgMemberFunctionRefExp(f) != nullptr ||
-      isSgTemplateMemberFunctionRefExp(f) != nullptr ||
-      isSgDotExp(f->get_parent()) != nullptr ||
-      isSgArrowExp(f->get_parent()) != nullptr;
+  const bool hasObjectArgument = AstInterfaceImpl::ObjectOfCall(f).has_value();
   if (hasObjectArgument)
     ROSE_ASSERT(!args.empty());
   if (access != nullptr) {

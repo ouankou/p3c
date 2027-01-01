@@ -3380,6 +3380,19 @@ static bool readsDataMember(SgBinaryOp *access) {
              SgType::STRIP_TYPEDEF_TYPE)) == nullptr;
 }
 
+std::optional<SgNode *> AstInterfaceImpl::ObjectOfCall(SgNode *callee) {
+  auto *access = isSgBinaryOp(callee->get_parent());
+  if ((isSgDotExp(access) != nullptr || isSgArrowExp(access) != nullptr ||
+       isSgDotStarOp(access) != nullptr ||
+       isSgArrowStarOp(access) != nullptr) &&
+      access->get_rhs_operand() == callee && !readsDataMember(access))
+    return access->get_lhs_operand();
+  if (isSgMemberFunctionRefExp(callee) != nullptr ||
+      isSgTemplateMemberFunctionRefExp(callee) != nullptr)
+    return nullptr;
+  return std::nullopt;
+}
+
 // Arguments are expressions or inherited fixed-parameter identities. The
 // returned constructor retains its typed forwarding and variadic context.
 bool AstInterfaceImpl::IsFunctionCall(SgNode *s, SgNode **func,
@@ -3470,22 +3483,15 @@ bool AstInterfaceImpl::IsFunctionCall(SgNode *s, SgNode **func,
   case V_SgDotStarOp:
   case V_SgArrowStarOp: {
     auto *access = isSgBinaryOp(f);
-    if (readsDataMember(access))
-      break;
-    f = access->get_rhs_operand();
-    if (args != 0)
-      args->push_back(access->get_lhs_operand());
+    if (!readsDataMember(access))
+      f = access->get_rhs_operand();
   } break;
-  case V_SgMemberFunctionRefExp:
-  case V_SgTemplateMemberFunctionRefExp: {
-    if (args != 0)
-      args->push_back(0);
-    break;
-  }
   default:
     break;
   }
   if (args != nullptr) {
+    if (const auto object = ObjectOfCall(f))
+      args->push_back(*object);
     if (incoming != nullptr) {
       for (SgInitializedName *parameter : incoming->get_args()) {
         ROSE_ASSERT(parameter != nullptr &&
@@ -3625,15 +3631,16 @@ bool AstInterface::IsFunctionCall(const AstNodePtr &_s, AstNodePtr *fname,
         ROSE_ABORT();
       }
       AstNodeList::const_iterator p1 = args->begin();
+      const auto object = AstInterfaceImpl::ObjectOfCall(f);
+      if (object)
+        ++p1;
       if (auto *member_type = isSgMemberFunctionType(ftype)) {
         auto *member_decl = isSgMemberFunctionDeclaration(
             SgFunctionCallExp::getAssociatedFunctionDeclarationForCallee(
                 isSgExpression(f)));
         const bool is_static =
-            member_decl != nullptr && member_decl->get_declarationModifier()
-                                          .get_storageModifier()
-                                          .isStatic();
-        if (p1 == args->end()) {
+            member_decl != nullptr && SageInterface::isStatic(member_decl);
+        if (!is_static && !object) {
           std::cerr << "REX_AST_INVARIANT[member-call-object-argument]: member "
                        "callee="
                     << f
@@ -3643,16 +3650,11 @@ bool AstInterface::IsFunctionCall(const AstNodePtr &_s, AstNodePtr *fname,
           ROSE_ABORT();
         }
 
-        AstNodePtr object_argument = *p1++;
-        if (!is_static) {
-          if (object_argument == AST_NULL) {
-            // An unqualified member call uses the current object.  Its
-            // mutation cannot be represented as an independent expression
-            // argument; interprocedural member effects carry that identity.
-          } else if (!member_type->isConstFunc()) {
-            outargs->push_back(object_argument);
-          }
-        }
+        // An unqualified member call uses the current object.  Its mutation
+        // cannot be represented as an independent expression argument;
+        // interprocedural member effects carry that identity.
+        if (!is_static && *object != nullptr && !member_type->isConstFunc())
+          outargs->push_back(*object);
       }
       for (AstTypeList::const_iterator p = paramtypes->begin();
            p != paramtypes->end() && p1 != args->end(); ++p, ++p1) {

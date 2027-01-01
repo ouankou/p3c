@@ -169,12 +169,9 @@ void StmtInfoCollect::AppendFuncCallArguments(AstInterface &fa,
   }
 
   auto argument = args.begin();
-  auto *expression = isSgExpression(p_callee.get_ptr());
-  ROSE_ASSERT(expression != nullptr && expression->get_type() != nullptr);
-  auto *callable = expression->get_type()->stripType(
-      SgType::STRIP_TYPEDEF_TYPE | SgType::STRIP_MODIFIER_TYPE |
-      SgType::STRIP_POINTER_TYPE);
-  if (isSgMemberFunctionType(callable) != nullptr) {
+  ROSE_ASSERT(isSgExpression(p_callee.get_ptr()) != nullptr);
+  // An object isn't a parameter, also not for a static function.
+  if (AstInterfaceImpl::ObjectOfCall(p_callee.get_ptr())) {
     ROSE_ASSERT(argument != args.end());
     if (*argument != AST_NULL)
       operator()(fa, *argument);
