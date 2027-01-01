@@ -2340,9 +2340,11 @@ bool isJsonScalarLiteralKind(const std::string &kind);
 bool isJsonValueExpressionKind(const std::string &kind);
 inline bool kindInVariants(const std::string &kind,
                            const VariantVector &variants) {
-  return std::any_of(variants.begin(), variants.end(), [&](VariantT variant) {
-    return kind == roseGlobalVariantNameList[variant];
-  });
+  const VariantT *const end = variants.data() + variants.size();
+  for (const VariantT *variant = variants.data(); variant != end; ++variant)
+    if (kind.compare(roseGlobalVariantNameList[*variant]) == 0)
+      return true;
+  return false;
 }
 SgValueExp::literal_spelling_form_enum
 literalSpellingFormFromJson(const JsonValue &properties);

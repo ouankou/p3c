@@ -3022,6 +3022,8 @@ SemanticArrayConstructionScope::~SemanticArrayConstructionScope() {
 
 bool semanticArrayDependenciesReady(const JsonValue &json,
                                     const SemanticArrayConstruction *owner) {
+  if (pendingSemanticArrays.empty())
+    return true;
   if (json.kind == JsonValue::Kind::Array)
     return std::all_of(json.array.begin(), json.array.end(),
                        [owner](const auto &value) {
