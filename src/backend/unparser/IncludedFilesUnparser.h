@@ -63,7 +63,11 @@ private:
   std::set<std::string> filesToUnparse;
   std::set<std::string> filesWithUpdatedIncludePaths;
   std::list<std::pair<int, std::string>> includeCompilerPaths;
+  // Where each written and each copied file goes, relative to the root folder
   std::map<std::string, std::string> unparseMap;
+  std::map<std::string, std::string> copyMap;
+  // The headers that don't have the path that their include directives name
+  std::set<std::string> movedHeaders;
   std::map<std::string, std::set<std::string>> includingPathsMap;
   std::map<std::string, std::set<PreprocessingInfo *>>
       includingPreprocessingInfos;
@@ -94,7 +98,11 @@ private:
   void collectNotUnparsedPreprocessingInfos(
       const std::string &includedFile,
       PreprocessingInfo *includingPreprocessingInfo);
-  void populateUnparseMap();
+  void planOutputPaths();
+  std::string plannedOutput(const std::string &header) const;
+  std::string generatedPath(const std::string &inputPath) const;
+  std::string includedOutput(PreprocessingInfo &directive,
+                             const std::string &includer_output) const;
   void collectIncludeCompilerPaths();
   void collectNotUnparsedFilesThatRequireUnparsingToAvoidFileNameCollisions();
   void addIncludeCompilerPath(int upFolderCount,

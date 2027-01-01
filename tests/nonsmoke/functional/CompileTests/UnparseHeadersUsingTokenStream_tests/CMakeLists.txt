@@ -135,7 +135,8 @@ add_test(
      for suffix in C h; do sed 's/[a-z]_rename_me/&_renamed/g' \$input.\$suffix > expected.\$suffix; done; \
      \$tool -w -rose:verbose 0 -rose:unparse_tokens -rose:output source_only.C -c \$input.C; \
      \$tool ${_rose_switches} -rose:unparseHeaderFilesRootFolder headers -rose:output with_headers.C -c \$input.C; \
-     diff -bB expected.C source_only.C; diff -bB expected.C with_headers.C; \
+     diff -bB expected.C source_only.C; \
+     sed 's@#include \"@&headers/@' expected.C | diff -bB - with_headers.C; \
      diff -bB expected.h headers/${_semicolons_name}.h"
 )
 set_tests_properties(${_semicolons_name} PROPERTIES
@@ -178,7 +179,8 @@ add_test(
      for suffix in C h; do sed 's/_rename_me/&_renamed/' \$input.\$suffix > expected.\$suffix; done; \
      \$tool -w -rose:verbose 0 -rose:unparse_tokens -rose:output source_only.C -c \$input.C; \
      \$tool ${_rose_switches} -rose:unparseHeaderFilesRootFolder headers -rose:output with_headers.C -c \$input.C; \
-     diff expected.C source_only.C; diff expected.C with_headers.C; \
+     diff expected.C source_only.C; \
+     sed 's@#include \"@&headers/@' expected.C | diff - with_headers.C; \
      diff expected.h headers/${_gaps_name}.h"
 )
 set_tests_properties(${_gaps_name} PROPERTIES

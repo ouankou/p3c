@@ -5149,7 +5149,7 @@ rex_lock_test_for_input(
   rex_frontend_embedded_base_owner.cpp)
 
 # The program works with each option, and both together write the source file
-# and its own header as they are.
+# and its own header as they are, except that it includes the written header.
 add_test(
   NAME Cxx_tests_rex_frontend_unparse_options_together_roundtrip
   COMMAND ${BASH_EXECUTABLE} -c
@@ -5160,7 +5160,8 @@ add_test(
        ./program; \
        rm program; \
      done; \
-     cmp \$name.cpp rose_\$name.cpp; \
+     sed \"s,\\\"\$name.h,\\\"_rose_unparsed_headers_/\$name.h,\" \$name.cpp | \
+       cmp - rose_\$name.cpp; \
      cmp \$name.h _rose_unparsed_headers_/\$name.h"
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )

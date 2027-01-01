@@ -3711,3 +3711,27 @@ bool TokenUnparseFrontierContext::hasFile(SgSourceFile *sourceFile) const {
   ASSERT_not_null(sourceFile);
   return files.find(sourceFile) != files.end();
 }
+
+void TokenUnparseFrontierContext::planTexts(
+    const std::map<const PreprocessingInfo *, std::string> &texts) {
+  for (auto &[file, context] : files) {
+    const SgTokenPtrList &tokens = file->get_token_list();
+    for (const auto &[record, text] : texts) {
+      const TokenStreamHalfOpenInterval interval =
+          tokensOfRecord(file, const_cast<PreprocessingInfo *>(record));
+      if (interval.empty())
+        continue;
+      // The line break can be a part of the last token.
+      const bool has_line_break =
+          tokens.at(interval.end - 1)->get_lexeme_string().back() == '\n';
+      std::string planned = text;
+      if (!planned.empty() && planned.back() == '\n' && !has_line_break)
+        planned.pop_back();
+      else if (has_line_break && (planned.empty() || planned.back() != '\n'))
+        planned += '\n';
+      for (int index = interval.begin; index < interval.end; ++index)
+        context.plannedTexts[index] =
+            index == interval.begin ? planned : std::string();
+    }
+  }
+}

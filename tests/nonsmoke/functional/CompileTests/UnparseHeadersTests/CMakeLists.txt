@@ -194,3 +194,50 @@ foreach(_mode ast tokens headers header_tokens)
   set_tests_properties(unparse_headers_rex_embedded_data_${_mode}
     PROPERTIES LABELS "UNPARSEHEADERTEST;rex;UNPARSER;headers")
 endforeach()
+
+# Headers of one name get files of their own.  Include directives can also lead
+# out of the folder for headers.
+function(add_rex_planned_headers_test name source mode)
+  set(_folders ${ARGN})
+  list(TRANSFORM _folders PREPEND -I${CMAKE_CURRENT_SOURCE_DIR}/${name}/)
+  add_test(
+    NAME unparse_headers_${name}_${mode}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    COMMAND ${BASH_EXECUTABLE} -c
+      "set -e; rm -rf ${name}_${mode}; mkdir ${name}_${mode}; \
+       cd ${name}_${mode}; \"$@\"; ./program"
+      dummy
+      $<TARGET_FILE:TestUnparseHeaders> -std=c++17 -w -rose:verbose 0
+      -rose:unparseHeaderFiles -rose:unparseHeaderFilesRootFolder headers
+      ${_flags_${mode}} ${_folders}
+      ${CMAKE_CURRENT_SOURCE_DIR}/${name}/${source} -o program)
+  set_tests_properties(unparse_headers_${name}_${mode}
+    PROPERTIES LABELS "UNPARSEHEADERTEST;rex;UNPARSER;headers")
+endfunction()
+foreach(_mode ast tokens)
+  add_rex_planned_headers_test(
+    rex_equal_header_names rex_equal_header_names.cpp ${_mode}
+    first second third)
+  add_rex_planned_headers_test(
+    rex_header_places project/rex_header_places.cpp ${_mode}
+    search/first search/second)
+endforeach()
+
+# The output includes the written headers, although it stands next to the
+# original ones.
+set(_rex_written_includes ${CMAKE_CURRENT_SOURCE_DIR}/rex_written_includes)
+foreach(_mode ast tokens)
+  add_test(
+    NAME unparse_headers_rex_written_includes_${_mode}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    COMMAND ${BASH_EXECUTABLE} -c
+      "set -e; rm -rf written_${_mode}; \
+       cp -r ${_rex_written_includes} written_${_mode}; \
+       cd written_${_mode}; \"$@\"; ./program"
+      dummy
+      $<TARGET_FILE:TestUnparseHeaders> -std=c++17 -w -rose:verbose 0
+      -rose:unparseHeaderFiles -rose:unparseHeaderFilesRootFolder headers
+      ${_flags_${_mode}} rex_written_includes.cpp -o program)
+  set_tests_properties(unparse_headers_rex_written_includes_${_mode}
+    PROPERTIES LABELS "UNPARSEHEADERTEST;rex;UNPARSER;headers")
+endforeach()

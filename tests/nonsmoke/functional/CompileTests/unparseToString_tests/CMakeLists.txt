@@ -2216,8 +2216,8 @@ set(_included_files_contract_diagnostics
   "^REX_UNPARSE_INVARIANT\\[header-include-graph\\]: operation=unparse-output header=.* include=.* has no exact source spelling$"
   "^REX_UNPARSE_INVARIANT\\[header-include-graph\\]: operation=unparse-output header=.* include=.* has absolute source spelling=.*rex_unparser_exact_leaf.hpp$"
   "^.*FAIL : ASSERTION:require:.*validateIncludeOwnership.*!p_isRootSourceFile && get_parent\\(\\) == p_parent_include_file && p_source_file_of_translation_unit == p_parent_include_file->get_source_file_of_translation_unit\\(\\) && p_including_source_file == p_parent_include_file->get_source_file\\(\\)$"
-  "^REX_UNPARSE_INVARIANT\\[header-include-graph\\]: operation=copy-output header=.*rex_unparser_exact_copy.hpp source=.* has no associated include node$"
-  "^REX_UNPARSE_INVARIANT\\[header-output-graph\\]: copied header=.*rex_unparser_exact_copy.hpp parent=.*copy_orphan.hpp has no resolved unparse or copy output$")
+  "^.*FAIL : ASSERTION:require:.*insertMaterializedSourceFile.*include != nullptr && !include->get_isRootSourceFile\\(\\) && include->get_source_file\\(\\) == sourceFile$"
+  "^.*FAIL : ASSERTION:require:.*validateIncludeOwnership.*!p_isRootSourceFile && get_parent\\(\\) == p_parent_include_file && p_source_file_of_translation_unit == p_parent_include_file->get_source_file_of_translation_unit\\(\\) && p_including_source_file == p_parent_include_file->get_source_file\\(\\)$")
 list(LENGTH _included_files_contract_modes _included_files_contract_mode_count)
 list(LENGTH _included_files_contract_diagnostics
   _included_files_contract_diagnostic_count)
