@@ -432,6 +432,9 @@ ROSE_DLL_API SgSourceFile *
 copySourceFile(SgSourceFile *source, const std::string &file_name,
                std::vector<SgFunctionDeclaration *> &functions, bool is_device);
 
+//! auto count() { return 1; }
+bool hasDeducedReturnType(SgFunctionDeclaration *function);
+
 //! Removes outlined functions from a file, and what was generated only for
 //! them.  The rest of the file still declares those that it uses.
 ROSE_DLL_API void

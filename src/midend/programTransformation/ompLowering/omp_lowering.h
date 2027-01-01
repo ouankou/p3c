@@ -219,9 +219,13 @@ getVariableGroup(SgVariableDeclaration *declaration);
 //! Turn the definition of a global variable into a declaration.
 void declareExternally(SgVariableDeclaration *declaration);
 
+//! The same for a static member, too, which its class declares.
+void removeDefinition(SgVariableDeclaration *declaration);
+
 //! Can only one file use a variable or a function under its name?
 bool hasInternalLinkage(SgVariableDeclaration *declaration);
 bool hasInternalLinkage(SgFunctionDeclaration *function);
+//! Does a declaration belong to an unnamed namespace, by its place or its type?
 bool isInUnnamedNamespace(SgNode *node);
 
 //! Turn the explicit instantiations that a copy of a C++ source file defines
@@ -230,6 +234,11 @@ bool isInUnnamedNamespace(SgNode *node);
 //! the copy.  Copies of constructor functions become ordinary functions in C,
 //! too.
 void declareFunctionsExternally(SgSourceFile *file, bool is_device);
+
+//! Make the constants of a C++ source file that other files can use, and whose
+//! values constant expressions can need, inline.  A copy of the file can then
+//! define them, too, and compilers keep one object.
+void defineConstantsInline(SgSourceFile *file);
 
 //! Turn the global variables that a copy of the source file defines into
 //! declarations, unless each file has its own.
@@ -242,6 +251,10 @@ void declareInstancesExternally(SgSourceFile *file);
 //! Return whether a node belongs to a declaration that the file doesn't show.
 //! It shows the function of a lambda as a part of the lambda.
 bool hasAuxiliaryOwner(const SgNode *node);
+
+//! Give the unnamed namespaces of a C++ source file a name, so that copies of
+//! the file can use the same members.
+void nameUnnamedNamespaces(SgSourceFile *file);
 
 //! Let a source file and a copy of it for the host, which defines some
 //! outlined functions, use the same static variables and functions.  The map

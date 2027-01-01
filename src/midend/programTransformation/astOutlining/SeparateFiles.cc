@@ -73,15 +73,24 @@ void removeIncludes(SgSourceFile *file, const std::set<std::string> &headers) {
   }
 }
 
-// auto count() { return 1; }
-bool hasDeducedReturnType(SgFunctionDeclaration *function) {
-  SgFunctionType *written = function->get_type_syntax();
-  if (written == nullptr)
-    return false;
-  SgType *type = written->get_return_type()->stripType(
-      SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_REFERENCE_TYPE |
-      SgType::STRIP_RVALUE_REFERENCE_TYPE | SgType::STRIP_POINTER_TYPE);
-  return isSgAutoType(type) != nullptr;
+// Only its definition tells what such a function returns, so every file needs
+// it.  If all are inline, the program has one function and one object for each
+// of its static variables.
+void defineInline(SgFunctionDeclaration *function) {
+  function->get_functionModifier().setInline();
+  // Files that only declare it need the definition.
+  SageInterface::addGnuAttribute(function, "used");
+  function->set_isModified(true);
+}
+
+bool needsInlineDefinition(SgFunctionDeclaration *function) {
+  return Outliner::hasDeducedReturnType(function) && !isStatic(function) &&
+         !function->get_functionModifier().isInline() &&
+         !function->get_is_constexpr() &&
+         isSgClassDefinition(function->get_parent()) == nullptr &&
+         isSgTemplateFunctionDeclaration(function) == nullptr &&
+         isSgTemplateMemberFunctionDeclaration(function) == nullptr &&
+         !OmpSupport::isInUnnamedNamespace(function);
 }
 
 // The classes and functions that a tree uses, by their first declarations
@@ -111,6 +120,47 @@ std::set<SgDeclarationStatement *> declarationsUsedIn(SgNode *tree) {
       add_function(isSgFunctionDeclaration(name->get_templateDeclaration()));
   }
   return used;
+}
+
+// Other files call these functions, so they can't be static or inline.
+void makeExternal(SgSourceFile *source,
+                  const std::vector<SgFunctionDeclaration *> &functions,
+                  bool is_device) {
+  std::set<SgDeclarationStatement *> families;
+  for (SgFunctionDeclaration *function : functions) {
+    families.insert(function->get_firstNondefiningDeclaration());
+    // Several source files can have the regions of a header.
+    if (!is_device && function->get_functionModifier().isInline())
+      SageInterface::addGnuAttribute(function, "weak");
+  }
+  for (SgNode *node : NodeQuery::querySubTree(source->get_globalScope(),
+                                              V_SgFunctionDeclaration)) {
+    auto *function = isSgFunctionDeclaration(node);
+    if (families.count(function->get_firstNondefiningDeclaration()) == 0)
+      continue;
+    SgStorageModifier &storage =
+        function->get_declarationModifier().get_storageModifier();
+    if (storage.isStatic())
+      storage.setUnspecified();
+    if (!is_device)
+      function->get_functionModifier().unsetInline();
+  }
+}
+
+// Only the file that defines a function needs what makeExternal() adds.
+void forgetGeneratedAttributes(SgFunctionDeclaration *function) {
+  SgAttributeSpecifierPtrList &attributes =
+      function->get_attribute_specifiers();
+  const auto first = std::stable_partition(
+      attributes.begin(), attributes.end(), [](SgAttributeSpecifier *added) {
+        return !added->get_file_info()->isTransformation();
+      });
+  const std::vector<SgAttributeSpecifier *> forgotten(first, attributes.end());
+  attributes.erase(first, attributes.end());
+  for (SgAttributeSpecifier *attribute : forgotten) {
+    attribute->set_parent(nullptr);
+    discardAST(attribute);
+  }
 }
 
 // Only one file can define an inline function of C that is visible to others.
@@ -221,9 +271,13 @@ void removeInstancesFor(
     removeDeclarations(declarations);
 }
 
+// What the source file doesn't write.  Nothing generates templates: those
+// without a position belong to headers, and have instances.
 bool isGenerated(const SgDeclarationStatement *declaration) {
   const Sg_File_Info *position = declaration->get_file_info();
-  return position->isTransformation() || position->isCompilerGenerated();
+  return (position->isTransformation() || position->isCompilerGenerated()) &&
+         isSgTemplateFunctionDeclaration(declaration) == nullptr &&
+         isSgTemplateClassDeclaration(declaration) == nullptr;
 }
 
 void retireOutlinedFunctionSyntaxType(SgFunctionDeclaration *function) {
@@ -276,29 +330,49 @@ void retireOutlinedFunctionSyntaxType(SgFunctionDeclaration *function) {
 
 } // namespace
 
+bool Outliner::hasDeducedReturnType(SgFunctionDeclaration *function) {
+  SgFunctionType *written = function->get_type_syntax();
+  if (written == nullptr)
+    return false;
+  SgType *type = written->get_return_type()->stripType(
+      SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_REFERENCE_TYPE |
+      SgType::STRIP_RVALUE_REFERENCE_TYPE | SgType::STRIP_POINTER_TYPE);
+  return isSgAutoType(type) != nullptr;
+}
+
 SgSourceFile *
 Outliner::copySourceFile(SgSourceFile *source, const std::string &file_name,
                          std::vector<SgFunctionDeclaration *> &functions,
                          bool is_device) {
   SgProject *project = SageInterface::getProject(source);
   ROSE_ASSERT(project != nullptr);
-  // Other files call them.
-  std::set<SgDeclarationStatement *> outlined;
   for (SgFunctionDeclaration *function : functions) {
     ROSE_ASSERT(function->get_definition() != nullptr &&
                 SageInterface::getEnclosingSourceFile(function, true) ==
                     source);
     resolveDeducedTypes(function);
-    outlined.insert(function->get_firstNondefiningDeclaration());
   }
-  for (SgNode *node : NodeQuery::querySubTree(source->get_globalScope(),
-                                              V_SgFunctionDeclaration)) {
-    auto *function = isSgFunctionDeclaration(node);
-    SgStorageModifier &storage =
-        function->get_declarationModifier().get_storageModifier();
-    if (outlined.count(function->get_firstNondefiningDeclaration()) != 0 &&
-        storage.isStatic())
-      storage.setUnspecified();
+  makeExternal(source, functions, is_device);
+
+  // Only the source file can write headers: their outlined code belongs to it.
+  const bool contains_headers =
+      exclude_headers || source->get_unparseHeaderFiles();
+  const std::set<std::string> headers =
+      contains_headers ? programHeaders(source) : std::set<std::string>();
+  if (!is_device) {
+    OmpSupport::nameUnnamedNamespaces(source);
+    OmpSupport::defineConstantsInline(source);
+    for (SgFunctionDeclaration *function :
+         SageInterface::generateFunctionDefinitionsList(source)) {
+      const Sg_File_Info *position = function->get_file_info();
+      const bool can_write =
+          position->get_physical_file_id() ==
+              source->get_file_info()->get_physical_file_id() ||
+          (position->get_physical_file_id() >= 0 &&
+           headers.count(position->get_physical_filename()) != 0);
+      if (can_write && needsInlineDefinition(function))
+        defineInline(function);
+    }
   }
 
   SgCopyHelp::copiedNodeMapType identities;
@@ -315,14 +389,13 @@ Outliner::copySourceFile(SgSourceFile *source, const std::string &file_name,
   }
   std::map<SgNode *, SgNode *> originals;
   for (const auto &[original, copy] : identities)
-    if (isSgFunctionDeclaration(original) || isSgInitializedName(original))
+    if (isSgFunctionDeclaration(original) || isSgInitializedName(original) ||
+        isSgTemplateFunctionRefExp(original) ||
+        isSgMemberFunctionRefExp(original) ||
+        isSgTemplateMemberFunctionRefExp(original) ||
+        isSgNonrealRefExp(original))
       originals.emplace(copy, const_cast<SgNode *>(original));
   identities.clear();
-  // Only the source file can write headers: their outlined code belongs to it.
-  const bool contains_headers =
-      exclude_headers || source->get_unparseHeaderFiles();
-  const std::set<std::string> headers =
-      contains_headers ? programHeaders(source) : std::set<std::string>();
   SageBuilder::rebindCopiedSourceFilePhysicalIdentity(new_file, file_name,
                                                       headers);
   new_file->set_unparse_output_filename(file_name);
@@ -373,8 +446,7 @@ Outliner::copySourceFile(SgSourceFile *source, const std::string &file_name,
               functionDeclaration->get_name().str());
       ROSE_ABORT();
     }
-    // Only its definition tells what such a function returns.
-    if (hasDeducedReturnType(functionDeclaration))
+    if (is_device && hasDeducedReturnType(functionDeclaration))
       functionDeclaration->get_functionModifier().setInline();
     const bool is_inline_definition =
         functionDeclaration->get_functionModifier().isInline() ||
@@ -461,6 +533,7 @@ Outliner::copySourceFile(SgSourceFile *source, const std::string &file_name,
         }
       } else {
         forgetCaptures(functionDeclaration);
+        forgetGeneratedAttributes(functionDeclaration);
         SgDeclarationStatement *source_replacement =
             replaceFunctionDefinitionWithDeclaration(functionDeclaration);
         if (source_replacement->get_parent() == NULL ||
@@ -604,6 +677,9 @@ void Outliner::separateOutlinedFunctions() {
   // Each deletion searches the whole AST for references.
   SageInterface::DeletionBatch discarded;
   std::vector<SgSourceFile *> sources, copies;
+  // The copies declare the functions of the other files, too.
+  for (const SeparateFile &file : separate_files)
+    makeExternal(file.source, file.functions, false);
   for (const SeparateFile &file : separate_files) {
     OmpSupport::nameVariableTypes(file.source, true);
     std::vector<SgFunctionDeclaration *> functions = file.functions;
