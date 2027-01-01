@@ -569,7 +569,8 @@ void ASTtools::separateDeclaration(SgDeclarationStatement *declaration) {
   if (isSgForInitStatement(init) != nullptr) {
     auto *loop = isSgStatement(init->get_parent());
     SgBasicBlock *block = SageBuilder::buildBasicBlock();
-    SageInterface::replaceStatement(loop, block, true);
+    SageInterface::replaceStatement(loop, block);
+    SageInterface::movePreprocessingInfo(loop, block);
     SageInterface::appendStatement(loop, block);
     if (group != nullptr)
       SageInterface::moveVariableDeclarationGroup(group, block);

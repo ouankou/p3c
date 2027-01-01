@@ -713,20 +713,14 @@ public:
                                 "copied operand is missing or already owned\n");
                         ROSE_ABORT();
                       }
-                      SgAssignInitializer *i = new SgAssignInitializer(
-                          SgNULL_FILE, initializer_operand, in->get_type());
-                      i->set_endOfConstruct(SgNULL_FILE);
-
-                      vars[vari]->set_initializer(i);
-                      stmts[initi] = decl;
-                      ASSERT_not_null(i->get_parent());
-
-                      ASSERT_not_null(i->get_file_info());
+                      in->set_initializer(SageBuilder::buildAssignInitializer(
+                          initializer_operand, in->get_type()));
 
                       // Assumes only one var per declaration FIXME
                       ASSERT_require(vars.size() == 1);
-                      stmts.erase(stmts.begin() + decli);
-                      initExprStmt->set_parent(nullptr);
+                      // Comments and directives stay in their places.
+                      SageInterface::removeStatement(decl, true);
+                      SageInterface::replaceStatement(initExprStmt, decl, true);
                       SageInterface::deleteAST(
                           initExprStmt,
                           SageInterface::DeleteAstMode::kRequireIsolated);

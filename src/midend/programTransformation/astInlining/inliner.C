@@ -521,7 +521,7 @@ public:
       // The replacement scope must acquire its physical output identity before
       // generated statements are published into it.  This also detaches the
       // old return in one checked ownership transaction.
-      SageInterface::replaceStatement(rs, block);
+      SageInterface::replaceStatement(rs, block, true);
       if (return_expr) {
         SgExpression *result_expr = return_expr;
         SgExpression *answer_expr =
