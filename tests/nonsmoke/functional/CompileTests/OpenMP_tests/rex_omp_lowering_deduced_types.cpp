@@ -237,6 +237,24 @@ template <typename T> static void constants() {
   std::printf("constants %d\n", kinds);
 }
 
+// Deduced types in arrays and in typedefs of the function around the region
+static void composed() {
+  item object = {1, 2};
+  int x = 3;
+  typedef decltype(x) number;
+  typedef decltype(object.second) wide;
+  int sum = 0;
+#pragma omp parallel num_threads(2) firstprivate(object) reduction(+ : sum)
+  {
+    decltype(object.first) several[2] = {4, 5};
+    decltype(&object.second) pointers[1] = {&object.second};
+    number one = 6;
+    wide two[2] = {7, 8};
+    sum += several[1] + *pointers[0] + one + two[1] + sizeof(two);
+  }
+  std::printf("composed %d\n", sum);
+}
+
 int main() {
   copies();
   references();
@@ -246,6 +264,7 @@ int main() {
   std::printf("members %d %d %g\n", plain().sum(), boxed<int>().sum(),
               boxed<double>().sum());
   constants<int>();
+  composed();
   std::printf("templates %d %g\n", in_template(2), in_template(0.5));
   return 0;
 }

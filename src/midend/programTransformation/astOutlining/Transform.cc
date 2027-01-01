@@ -717,8 +717,8 @@ SgClassDeclaration *Outliner::generateParameterStructureDeclaration(
   ROSE_ASSERT(def_scope != NULL);
   SgTreeCopy type_bindings;
   bindMemberTypes(s, syms, type_bindings);
-  bindArrayBounds(s, syms, type_bindings);
   bindDeducedTypes(s, syms, type_bindings);
+  bindArrayBounds(s, syms, type_bindings);
   for (ASTtools::VarSymSet_t::const_iterator i = syms.begin(); i != syms.end();
        ++i) {
     const SgInitializedName *i_name = (*i)->get_declaration();
