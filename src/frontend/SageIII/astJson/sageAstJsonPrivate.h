@@ -61,17 +61,26 @@ struct JsonValue;
 struct JsonMember;
 
 // Object keys come from a small vocabulary, so each spelling is stored once
-// and every member refers to it.  Each spelling also knows its rank among all
-// spellings in lexicographic order; a new spelling shifts the ranks after it
-// but never reorders existing ones, so members ordered by rank stay ordered
-// exactly as std::map orders their spellings.
+// and every member refers to it.
 class JsonKey {
 public:
   explicit JsonKey(const std::string &text);
 
-  operator const std::string &() const { return spelling_->text; }
-  const std::string &str() const { return spelling_->text; }
-  size_t rank() const { return spelling_->rank; }
+  operator const std::string &() const { return *spelling_; }
+  const std::string &str() const { return *spelling_; }
+
+  // The first characters of a spelling as a number with the same order
+  static uint64_t prefixOf(const std::string &text) {
+    uint64_t prefix = 0;
+    for (size_t index = 0; index < sizeof(prefix); ++index)
+      prefix =
+          prefix << 8 |
+          (index < text.size() ? static_cast<unsigned char>(text[index]) : 0);
+    return prefix;
+  }
+  bool isBefore(const std::string &text, uint64_t prefix) const {
+    return prefix_ != prefix ? prefix_ < prefix : str() < text;
+  }
 
   friend bool operator==(const JsonKey &lhs, const JsonKey &rhs) {
     return lhs.spelling_ == rhs.spelling_;
@@ -101,13 +110,9 @@ public:
     return out << key.str();
   }
 
-  struct Spelling {
-    std::string text;
-    size_t rank;
-  };
-
 private:
-  const Spelling *spelling_;
+  const std::string *spelling_;
+  uint64_t prefix_;
 };
 
 // The members of a JSON object, ordered by key like std::map.  Each member
@@ -190,8 +195,7 @@ public:
   void clear();
 
 private:
-  Storage::const_iterator lowerBound(const std::string &key) const;
-  Storage::iterator lowerBound(const JsonKey &key);
+  size_t positionOf(const std::string &key) const;
 
   Storage members_;
 };
@@ -416,35 +420,36 @@ inline void JsonObject::clear() {
   members_.clear();
 }
 
-inline JsonObject::Storage::const_iterator
-JsonObject::lowerBound(const std::string &key) const {
-  return std::lower_bound(
-      members_.begin(), members_.end(), key,
-      [](const JsonMember *member, const std::string &probe) {
-        return member->first.str() < probe;
-      });
-}
-
-inline JsonObject::Storage::iterator
-JsonObject::lowerBound(const JsonKey &key) {
-  const size_t rank = key.rank();
-  return std::lower_bound(members_.begin(), members_.end(), rank,
-                          [](const JsonMember *member, size_t probe) {
-                            return member->first.rank() < probe;
-                          });
+// The position of the first member whose key isn't before `key`
+inline size_t JsonObject::positionOf(const std::string &key) const {
+  const uint64_t prefix = JsonKey::prefixOf(key);
+  const JsonMember *const *members = members_.data();
+  size_t position = 0;
+  for (size_t count = members_.size(); count > 0;) {
+    const size_t half = count / 2;
+    if (members[position + half]->first.isBefore(key, prefix)) {
+      position += half + 1;
+      count -= half + 1;
+    } else {
+      count = half;
+    }
+  }
+  return position;
 }
 
 inline JsonObject::iterator JsonObject::find(const std::string &key) {
-  return iterator(members_.begin() +
-                  (std::as_const(*this).find(key).base() - members_.cbegin()));
+  const size_t position = positionOf(key);
+  return position < members_.size() && members_[position]->first == key
+             ? iterator(members_.begin() + position)
+             : end();
 }
 
 inline JsonObject::const_iterator
 JsonObject::find(const std::string &key) const {
-  const auto found = lowerBound(key);
-  return const_iterator(found != members_.end() && (*found)->first == key
-                            ? found
-                            : members_.end());
+  const size_t position = positionOf(key);
+  return position < members_.size() && members_[position]->first == key
+             ? const_iterator(members_.begin() + position)
+             : end();
 }
 
 inline JsonValue &JsonObject::at(const std::string &key) {
@@ -467,12 +472,11 @@ inline JsonValue &JsonObject::operator[](const std::string &key) {
 
 inline std::pair<JsonObject::iterator, bool>
 JsonObject::emplace(const std::string &key, JsonValue value) {
-  const JsonKey interned(key);
-  const auto position = lowerBound(interned);
-  if (position != members_.end() && (*position)->first == interned)
+  const auto position = members_.begin() + positionOf(key);
+  if (position != members_.end() && (*position)->first == key)
     return {iterator(position), false};
   auto member =
-      std::make_unique<JsonMember>(JsonMember{interned, std::move(value)});
+      std::make_unique<JsonMember>(JsonMember{JsonKey(key), std::move(value)});
   const auto inserted = members_.insert(position, member.get());
   member.release();
   return {iterator(inserted), true};
