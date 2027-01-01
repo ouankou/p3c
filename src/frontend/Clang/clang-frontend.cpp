@@ -31,6 +31,7 @@
 #include "clang-frontend-private.hpp"
 
 #include "FileHelper.h"
+#include "astJson/sageAstJson.h"
 #include "sage3basic.h"
 
 #include "clang-to-dot.hpp"
@@ -204,11 +205,6 @@ void assertRequiredPreincludeConfigured(
 
 bool isRoseInternalOption(const std::string &arg) {
   return arg.rfind("-rose:", 0) == 0 || arg.rfind("--rose:", 0) == 0;
-}
-
-bool isRexAstJsonOption(const std::string &arg) {
-  return arg.rfind("-rex:ast-json-checkpoint=", 0) == 0 ||
-         arg.rfind("-rex:ast-json-dir=", 0) == 0;
 }
 
 ClangToSageTranslator::Language
@@ -1126,7 +1122,7 @@ int clang_main(int argc, char **argv, SgSourceFile &sageFile,
       ROSE_ABORT();
     }
 
-    if (isRexAstJsonOption(current_arg)) {
+    if (Rose::AstJson::isCommandLineOption(current_arg)) {
       // Consumed by the Sage AST JSON checkpoint path after the frontend AST
       // exists. Clang cc1 must not see REX-only checkpoint options.
       continue;

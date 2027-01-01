@@ -104,11 +104,55 @@ std::string readFile(const std::filesystem::path &path) {
   return content;
 }
 
+static NodeRecord nodeRecordFromJson(JsonValue node_value) {
+  NodeRecord record;
+  const int64_t node_id = node_value.requiredInt("id");
+  if (node_id <= 0) {
+    throw std::runtime_error("AST JSON node id is not positive");
+  }
+  record.id = static_cast<uint64_t>(node_id);
+  record.kind = node_value.at("kind").asString();
+  const int64_t variant = node_value.requiredInt("variant");
+  if (variant < 0 || variant >= V_SgNumVariants)
+    throw std::runtime_error("AST JSON node variant is out of range");
+  record.variant = static_cast<VariantT>(variant);
+  if (roseGlobalVariantNameList[record.variant] != record.kind)
+    throw std::runtime_error("AST JSON node kind and variant disagree");
+  record.flags = std::move(node_value.at("flags"));
+  // Validate every record, including delayed nodes, before AST allocation.
+  validateConstructionFlags(record);
+  record.location = std::move(node_value.at("location"));
+  record.properties = std::move(node_value.at("properties"));
+  record.preprocessing = record.properties.at("preprocessing");
+  (void)record.location.at("start").requiredBool("present");
+  (void)record.location.at("end").requiredBool("present");
+
+  const JsonValue &edges = node_value.at("edges");
+  if (edges.kind != JsonValue::Kind::Array) {
+    throw std::runtime_error("AST JSON node edges field is not an array");
+  }
+  for (const JsonValue &edge_value : edges.array) {
+    EdgeRecord edge;
+    edge.field = edge_value.at("field").asString();
+    const int64_t index = edge_value.requiredInt("index");
+    const int64_t target = edge_value.requiredInt("target");
+    if (index < 0 || target <= 0) {
+      throw std::runtime_error("AST JSON edge index or target is invalid");
+    }
+    edge.index = static_cast<uint64_t>(index);
+    edge.target = static_cast<uint64_t>(target);
+    record.edges.push_back(std::move(edge));
+  }
+  return record;
+}
+
 AstFileRecord parseAstFileJson(const std::string &json,
-                               const std::string &expected_checkpoint) {
-  // Each node's subtrees move into its record and the rest of the node's JSON
-  // is released, so the document is never held twice.
-  JsonValue root = parseJson(json);
+                               const std::string &expected_checkpoint,
+                               unsigned threads) {
+  // The nodes are read one by one into their records, so the document is never
+  // held twice.
+  std::vector<JsonRange> nodes;
+  JsonValue root = parseJsonAround(json, "nodes", nodes);
   if (root.at("format").asString() != kFormat) {
     throw std::runtime_error("AST JSON format marker is invalid");
   }
@@ -131,57 +175,22 @@ AstFileRecord parseAstFileJson(const std::string &json,
     throw std::runtime_error("AST JSON checkpoint name does not match request");
   }
 
-  JsonValue &nodes = root.at("nodes");
-  if (nodes.kind != JsonValue::Kind::Array) {
+  if (root.at("nodes").kind != JsonValue::Kind::Array) {
     throw std::runtime_error("AST JSON nodes field is not an array");
   }
-  result.nodes.reserve(nodes.array.size());
-  for (JsonValue &node_value : nodes.array) {
-    NodeRecord record;
-    const int64_t node_id = node_value.requiredInt("id");
-    if (node_id <= 0) {
-      throw std::runtime_error("AST JSON node id is not positive");
-    }
-    record.id = static_cast<uint64_t>(node_id);
-    record.kind = node_value.at("kind").asString();
-    const int64_t variant = node_value.requiredInt("variant");
-    if (variant < 0 || variant >= V_SgNumVariants)
-      throw std::runtime_error("AST JSON node variant is out of range");
-    record.variant = static_cast<VariantT>(variant);
-    if (roseGlobalVariantNameList[record.variant] != record.kind)
-      throw std::runtime_error("AST JSON node kind and variant disagree");
-    record.flags = std::move(node_value.at("flags"));
-    // Validate every record, including delayed nodes, before AST allocation.
-    validateConstructionFlags(record);
-    record.location = std::move(node_value.at("location"));
-    record.properties = std::move(node_value.at("properties"));
-    record.preprocessing = record.properties.at("preprocessing");
-    (void)record.location.at("start").requiredBool("present");
-    (void)record.location.at("end").requiredBool("present");
-
-    const JsonValue &edges = node_value.at("edges");
-    if (edges.kind != JsonValue::Kind::Array) {
-      throw std::runtime_error("AST JSON node edges field is not an array");
-    }
-    for (const JsonValue &edge_value : edges.array) {
-      EdgeRecord edge;
-      edge.field = edge_value.at("field").asString();
-      const int64_t index = edge_value.requiredInt("index");
-      const int64_t target = edge_value.requiredInt("target");
-      if (index < 0 || target <= 0) {
-        throw std::runtime_error("AST JSON edge index or target is invalid");
-      }
-      edge.index = static_cast<uint64_t>(index);
-      edge.target = static_cast<uint64_t>(target);
-      record.edges.push_back(std::move(edge));
-    }
-    node_value = JsonValue();
-
-    if (!result.index_by_id.emplace(record.id, result.nodes.size()).second) {
+  result.nodes.resize(nodes.size());
+  processInParts(nodes.size(), nodes_per_part, threads,
+                 [&](size_t first, size_t end) {
+                   for (size_t index = first; index < end; ++index)
+                     result.nodes[index] =
+                         nodeRecordFromJson(parseJson(json, nodes[index]));
+                 });
+  result.index_by_id.reserve(nodes.size());
+  for (size_t index = 0; index < result.nodes.size(); ++index) {
+    const uint64_t id = result.nodes[index].id;
+    if (!result.index_by_id.emplace(id, index).second)
       throw std::runtime_error("AST JSON contains duplicate node id " +
-                               std::to_string(record.id));
-    }
-    result.nodes.push_back(std::move(record));
+                               std::to_string(id));
   }
 
   if (root.at("node_count").asInt() !=
@@ -191,17 +200,21 @@ AstFileRecord parseAstFileJson(const std::string &json,
   // Validate the record graph before reconstruction allocates any Sage nodes.
   // Each serialized field/index names one edge, including auxiliary records
   // that are not reached from the checkpoint root's structural traversal.
-  for (const NodeRecord &record : result.nodes) {
-    std::unordered_map<std::string, std::unordered_set<uint64_t>> indices;
-    for (const EdgeRecord &edge : record.edges) {
-      if (edge.field.empty())
-        throw std::runtime_error("AST JSON edge field is empty");
-      if (!indices[edge.field].insert(edge.index).second)
-        throw std::runtime_error(
-            "AST JSON contains a duplicate edge field/index");
-      (void)result.node(edge.target);
-    }
-  }
+  processInParts(
+      result.nodes.size(), nodes_per_part, threads,
+      [&](size_t first, size_t end) {
+        for (size_t index = first; index < end; ++index) {
+          std::unordered_map<std::string, std::unordered_set<uint64_t>> indices;
+          for (const EdgeRecord &edge : result.nodes[index].edges) {
+            if (edge.field.empty())
+              throw std::runtime_error("AST JSON edge field is empty");
+            if (!indices[edge.field].insert(edge.index).second)
+              throw std::runtime_error(
+                  "AST JSON contains a duplicate edge field/index");
+            (void)result.node(edge.target);
+          }
+        }
+      });
   if (result.root_kind != "SgSourceFile" ||
       result.node(result.root_id).kind != result.root_kind) {
     throw std::runtime_error("AST JSON checkpoint root is not SgSourceFile");

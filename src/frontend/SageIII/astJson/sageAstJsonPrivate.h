@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -23,6 +24,7 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -54,8 +56,20 @@ extern SgNode *collectionBoundaryRoot;
 extern SgProject *currentDeserializationProject;
 extern std::unordered_map<SgSourceFile *, std::vector<SgClassDeclaration *>>
     currentDeserializationClassDeclarationCache;
-extern const SgNode *currentTypeSerializationNode;
-extern bool serializingTypeOwnedExpression;
+extern thread_local const SgNode *currentTypeSerializationNode;
+extern thread_local bool serializingTypeOwnedExpression;
+
+// How many threads an operation with these options uses
+unsigned threadsFor(const Options &options);
+
+// Call `process(first, end)` for consecutive parts of [0, count) on up to
+// `threads` threads, and throw what the first failing part throws.  The
+// function may change only what belongs to its own part: nothing in Sage's
+// memory pools, tables and caches is made for several threads.
+constexpr size_t nodes_per_part = 64;
+using PartFunction = std::function<void(size_t first, size_t end)>;
+void processInParts(size_t count, size_t part_size, unsigned threads,
+                    const PartFunction &process);
 
 struct JsonValue;
 struct JsonMember;
@@ -1728,8 +1742,23 @@ bool hasCheckpointArgument(const SgSourceFile *file, Checkpoint checkpoint);
 std::string commandLineValue(const SgSourceFile *file,
                              const std::string &option);
 std::string defaultOutputDirectory(const SgSourceFile *file);
+unsigned numberOfThreads(const std::string &value);
+// What -rex:ast-json-threads= or REX_AST_JSON_THREADS selects, or 0
+unsigned selectedThreads(const SgSourceFile *file);
 std::string trim(const std::string &input);
 JsonValue parseJson(const std::string &json);
+
+// A part of a text
+struct JsonRange {
+  size_t begin;
+  size_t end;
+};
+JsonValue parseJson(const std::string &json, JsonRange range);
+
+// Parse an object, but only find the elements of its member `member`, which
+// becomes an empty array.
+JsonValue parseJsonAround(const std::string &json, const std::string &member,
+                          std::vector<JsonRange> &elements);
 uint64_t exactJsonValueHash(const JsonValue &value);
 std::string jsonString(const std::string &input);
 void writeJsonString(std::ostream &out, const std::string &input);
@@ -2029,6 +2058,7 @@ public:
   void add(uint64_t identity, const SgType *type);
 
 private:
+  std::mutex mutex_;
   std::unordered_map<uint64_t, const SgType *> types_;
 };
 
@@ -2243,10 +2273,11 @@ void writeNodeJson(std::ostream &out, SgNode *node,
                    bool comma);
 void writeJson(std::ostream &out, SgNode *root, Checkpoint checkpoint,
                SgSourceFile *file, SgFileList *project_files = nullptr,
-               NodeMap *serialized_nodes = nullptr);
+               NodeMap *serialized_nodes = nullptr, unsigned threads = 1);
 std::string buildJson(SgNode *root, Checkpoint checkpoint, SgSourceFile *file,
                       SgFileList *project_files = nullptr,
-                      NodeMap *serialized_nodes = nullptr);
+                      NodeMap *serialized_nodes = nullptr,
+                      unsigned threads = 1);
 
 // Collects a writer's output in one string.  Unlike std::ostringstream::str(),
 // it does not copy the text, so a checkpoint-sized document exists once.
@@ -2258,7 +2289,8 @@ void writeFile(const std::filesystem::path &path,
 void writeFile(const std::filesystem::path &path, const std::string &content);
 std::string readFile(const std::filesystem::path &path);
 AstFileRecord parseAstFileJson(const std::string &json,
-                               const std::string &expected_checkpoint);
+                               const std::string &expected_checkpoint,
+                               unsigned threads = 1);
 std::filesystem::path checkpointPath(SgSourceFile *file, Checkpoint checkpoint,
                                      const Options &options);
 void replaceFileInProject(SgSourceFile *old_file, SgSourceFile *new_file);
@@ -2929,7 +2961,8 @@ void drainDelayedDeclarations(const AstFileRecord &ast,
 void restoreRecordedParentEdges(const AstFileRecord &ast, const NodeMap &nodes);
 SgSourceFile *reconstructSourceFile(const AstFileRecord &ast,
                                     SgSourceFile *old_file,
-                                    NodeMap *restored_nodes = nullptr);
+                                    NodeMap *restored_nodes = nullptr,
+                                    unsigned threads = 1);
 
 } // namespace AstJson
 } // namespace Rose

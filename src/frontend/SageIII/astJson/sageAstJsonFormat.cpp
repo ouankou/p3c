@@ -6,9 +6,18 @@ namespace AstJson {
 const char *const kFormat = "rex-sage-ast-json";
 
 JsonKey::JsonKey(const std::string &text) : prefix_(prefixOf(text)) {
-  // Spellings are never released: members anywhere may refer to them.
-  static auto *vocabulary = new std::unordered_set<std::string>();
-  spelling_ = &*vocabulary->insert(text).first;
+  // Each thread remembers the spellings that it has used.
+  static thread_local std::unordered_map<std::string, const std::string *>
+      known;
+  const auto [found, is_new] = known.emplace(text, nullptr);
+  if (is_new) {
+    // Spellings are never released: members anywhere may refer to them.
+    static std::mutex mutex;
+    static auto *vocabulary = new std::unordered_set<std::string>();
+    const std::lock_guard<std::mutex> lock(mutex);
+    found->second = &*vocabulary->insert(text).first;
+  }
+  spelling_ = found->second;
 }
 
 void appendCanonicalJson(std::ostream &out, const JsonValue &value) {
@@ -584,12 +593,20 @@ bool isPlainCharacter(char c) {
 
 class JsonParser {
 public:
-  explicit JsonParser(const std::string &input) : input_(input) {}
+  explicit JsonParser(const std::string &input)
+      : JsonParser(input, {0, input.size()}) {}
+  JsonParser(const std::string &input, JsonRange range)
+      : input_(input), pos_(range.begin), end_(range.end) {}
 
-  JsonValue parse() {
+  // Parse a value.  If it is an object, the elements of its member `skipped`
+  // are only found, and the member is an empty array.
+  JsonValue parse(const std::string *skipped = nullptr,
+                  std::vector<JsonRange> *elements = nullptr) {
+    skipped_ = skipped;
+    elements_ = elements;
     JsonValue value = parseValue();
     skipWhitespace();
-    if (pos_ != input_.size()) {
+    if (pos_ != end_) {
       fail("trailing data after JSON value");
     }
     return value;
@@ -597,7 +614,10 @@ public:
 
 private:
   const std::string &input_;
-  size_t pos_ = 0;
+  size_t pos_;
+  const size_t end_;
+  const std::string *skipped_ = nullptr;
+  std::vector<JsonRange> *elements_ = nullptr;
 
   [[noreturn]] void fail(const std::string &message) const {
     std::ostringstream out;
@@ -606,12 +626,12 @@ private:
   }
 
   void skipWhitespace() {
-    pos_ = std::min(input_.find_first_not_of(" \n\r\t", pos_), input_.size());
+    pos_ = std::min(input_.find_first_not_of(" \n\r\t", pos_), end_);
   }
 
   bool consume(char expected) {
     skipWhitespace();
-    if (pos_ < input_.size() && input_[pos_] == expected) {
+    if (pos_ < end_ && input_[pos_] == expected) {
       ++pos_;
       return true;
     }
@@ -629,7 +649,7 @@ private:
 
   JsonValue parseValue() {
     skipWhitespace();
-    if (pos_ >= input_.size()) {
+    if (pos_ >= end_) {
       fail("unexpected end of input");
     }
 
@@ -663,11 +683,13 @@ private:
 
   bool startsWith(const char *keyword) const {
     const size_t length = std::char_traits<char>::length(keyword);
-    return input_.compare(pos_, length, keyword) == 0;
+    return length <= end_ - pos_ && input_.compare(pos_, length, keyword) == 0;
   }
 
   JsonValue parseObject() {
     require('{');
+    // Only a member of the outermost object is skipped.
+    const std::string *const skipped = std::exchange(skipped_, nullptr);
     JsonObject object;
     skipWhitespace();
     if (consume('}')) {
@@ -675,12 +697,19 @@ private:
     }
     while (true) {
       skipWhitespace();
-      if (pos_ >= input_.size() || input_[pos_] != '"') {
+      if (pos_ >= end_ || input_[pos_] != '"') {
         fail("expected object key");
       }
       std::string key = parseString();
       require(':');
-      if (!object.emplace(std::move(key), parseValue()).second)
+      const bool is_skipped = skipped != nullptr && key == *skipped;
+      skipWhitespace();
+      if (!object
+               .emplace(std::move(key),
+                        is_skipped && pos_ < end_ && input_[pos_] == '['
+                            ? skipArray()
+                            : parseValue())
+               .second)
         fail("duplicate object key");
       if (consume('}')) {
         break;
@@ -707,12 +736,60 @@ private:
     return JsonValue::arrayValue(std::move(array));
   }
 
+  // Find the elements of an array without reading them.
+  JsonValue skipArray() {
+    require('[');
+    skipWhitespace();
+    if (!consume(']')) {
+      do {
+        skipWhitespace();
+        const size_t begin = pos_;
+        skipElement();
+        elements_->push_back({begin, pos_});
+      } while (consume(','));
+      require(']');
+    }
+    return JsonValue::arrayValue({});
+  }
+
+  void skipElement() {
+    for (size_t depth = 0;; ++pos_) {
+      pos_ = std::min(input_.find_first_of("\"[]{},", pos_), end_);
+      if (pos_ == end_)
+        fail("unterminated array");
+      const char c = input_[pos_];
+      if (c == '"') {
+        skipString();
+      } else if (c == '[' || c == '{') {
+        ++depth;
+      } else if (depth == 0) {
+        return;
+      } else if (c != ',') {
+        --depth;
+      }
+    }
+  }
+
+  // Go to the end of the string that starts here.
+  void skipString() {
+    do {
+      pos_ = input_.find_first_of("\"\\", pos_ + 1);
+      if (pos_ < end_ && input_[pos_] == '\\')
+        ++pos_;
+      else
+        break;
+    } while (true);
+    if (pos_ >= end_) {
+      pos_ = end_;
+      fail("unterminated string");
+    }
+  }
+
   JsonValue parseNumber() {
     const size_t begin = pos_;
     auto consume_digits = [&]() {
       const size_t first = pos_;
-      while (pos_ < input_.size() && input_[pos_] >= '0' &&
-             input_[pos_] <= '9') {
+      while (pos_ < end_ && input_[pos_] >= '0' && input_[pos_] <= '9') {
         ++pos_;
       }
       if (first == pos_)
@@ -721,21 +798,20 @@ private:
     if (input_[pos_] == '-') {
       ++pos_;
     }
-    if (pos_ < input_.size() && input_[pos_] == '0') {
+    if (pos_ < end_ && input_[pos_] == '0') {
       ++pos_;
-      if (pos_ < input_.size() && input_[pos_] >= '0' && input_[pos_] <= '9')
+      if (pos_ < end_ && input_[pos_] >= '0' && input_[pos_] <= '9')
         fail("malformed number");
     } else {
       consume_digits();
     }
-    if (pos_ < input_.size() && input_[pos_] == '.') {
+    if (pos_ < end_ && input_[pos_] == '.') {
       ++pos_;
       consume_digits();
     }
-    if (pos_ < input_.size() && (input_[pos_] == 'e' || input_[pos_] == 'E')) {
+    if (pos_ < end_ && (input_[pos_] == 'e' || input_[pos_] == 'E')) {
       ++pos_;
-      if (pos_ < input_.size() &&
-          (input_[pos_] == '+' || input_[pos_] == '-')) {
+      if (pos_ < end_ && (input_[pos_] == '+' || input_[pos_] == '-')) {
         ++pos_;
       }
       consume_digits();
@@ -744,7 +820,7 @@ private:
   }
 
   unsigned parseUnicodeEscape() {
-    if (pos_ + 4 > input_.size())
+    if (pos_ + 4 > end_)
       fail("short unicode escape");
     unsigned value = 0;
     for (unsigned i = 0; i < 4; ++i) {
@@ -765,12 +841,12 @@ private:
   std::string parseString() {
     require('"');
     std::string result;
-    while (pos_ < input_.size()) {
+    while (pos_ < end_) {
       const size_t begin = pos_;
-      while (pos_ < input_.size() && isPlainCharacter(input_[pos_]))
+      while (pos_ < end_ && isPlainCharacter(input_[pos_]))
         ++pos_;
       result.append(input_, begin, pos_ - begin);
-      if (pos_ == input_.size())
+      if (pos_ == end_)
         break;
       const char c = input_[pos_++];
       if (c == '"') {
@@ -778,7 +854,7 @@ private:
       }
       if (c != '\\')
         fail("unescaped control character");
-      if (pos_ >= input_.size()) {
+      if (pos_ >= end_) {
         fail("unterminated escape sequence");
       }
       const char escaped = input_[pos_++];
@@ -851,6 +927,15 @@ JsonValue parseJson(const std::string &json) {
   return JsonParser(json).parse();
 }
 
+JsonValue parseJson(const std::string &json, JsonRange range) {
+  return JsonParser(json, range).parse();
+}
+
+JsonValue parseJsonAround(const std::string &json, const std::string &member,
+                          std::vector<JsonRange> &elements) {
+  return JsonParser(json).parse(&member, &elements);
+}
+
 const NodeRecord &AstFileRecord::node(uint64_t id) const {
   auto found = index_by_id.find(id);
   if (found == index_by_id.end()) {
@@ -897,6 +982,16 @@ std::string hex64(uint64_t value) {
 
 uint64_t processId() { return static_cast<uint64_t>(::getpid()); }
 
+constexpr const char *checkpointOption = "-rex:ast-json-checkpoint=";
+constexpr const char *directoryOption = "-rex:ast-json-dir=";
+constexpr const char *threadsOption = "-rex:ast-json-threads=";
+
+bool isCommandLineOption(const std::string &argument) {
+  return startsWith(argument, checkpointOption) ||
+         startsWith(argument, directoryOption) ||
+         startsWith(argument, threadsOption);
+}
+
 std::vector<std::string> commandLine(const SgSourceFile *file) {
   if (file == nullptr) {
     return {};
@@ -910,7 +1005,7 @@ bool argumentSelectsCheckpoint(const std::string &value,
 }
 
 bool hasCheckpointArgument(const SgSourceFile *file, Checkpoint checkpoint) {
-  const std::string prefix = "-rex:ast-json-checkpoint=";
+  const std::string prefix = checkpointOption;
   for (const std::string &arg : commandLine(file)) {
     if (startsWith(arg, prefix) &&
         argumentSelectsCheckpoint(arg.substr(prefix.size()), checkpoint)) {
@@ -933,7 +1028,7 @@ std::string commandLineValue(const SgSourceFile *file,
 }
 
 std::string defaultOutputDirectory(const SgSourceFile *file) {
-  std::string from_arg = commandLineValue(file, "-rex:ast-json-dir=");
+  std::string from_arg = commandLineValue(file, directoryOption);
   if (!from_arg.empty()) {
     return from_arg;
   }
@@ -944,6 +1039,27 @@ std::string defaultOutputDirectory(const SgSourceFile *file) {
   }
 
   return ".rex-ast-json";
+}
+
+unsigned numberOfThreads(const std::string &value) {
+  unsigned threads = 0;
+  const char *const last = value.data() + value.size();
+  const auto [end, error] = std::from_chars(value.data(), last, threads);
+  if (error != std::errc() || end != last || threads == 0)
+    throw std::runtime_error("AST JSON needs a positive number of threads: '" +
+                             value + "'");
+  return threads;
+}
+
+unsigned selectedThreads(const SgSourceFile *file) {
+  const std::string prefix = threadsOption;
+  for (const std::string &arg : commandLine(file)) {
+    if (startsWith(arg, prefix))
+      return numberOfThreads(arg.substr(prefix.size()));
+  }
+
+  const char *env = std::getenv("REX_AST_JSON_THREADS");
+  return env != nullptr && env[0] != '\0' ? numberOfThreads(env) : 0;
 }
 
 std::string trim(const std::string &input) {
