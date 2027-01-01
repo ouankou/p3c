@@ -16149,16 +16149,31 @@ static void construct_cloned_template_parameter_dependencies(
     }
     return changed;
   };
+  std::set<SgNonrealType *> active;
+  std::set<SgExpression *> expressions;
   construct_type = [&](SgType *type) -> SgType * {
     ASSERT_not_null(type);
     for (SgType *dependency : type->getInternalTypes()) {
+      // `decltype(make<name<T>>())` has names in its expression.
+      for (const auto &edge : dependency->returnDataMemberPointers()) {
+        auto *expression = isSgExpression(edge.first);
+        if (expression != nullptr && expression->get_parent() == dependency &&
+            expressions.insert(expression).second)
+          construct_dependencies(expression);
+      }
+      // A name can own the type that it stands for.
       auto *nonreal = isSgNonrealType(dependency);
+      if (nonreal == nullptr)
+        nonreal = isSgNonrealType(dependency->get_parent());
       if (nonreal == nullptr)
         continue;
       auto mapped = bindings.get_copiedNodeMap().find(nonreal);
       if (mapped != bindings.get_copiedNodeMap().end() &&
           mapped->second != nonreal)
         continue;
+      if (!active.insert(nonreal).second)
+        continue;
+      llvm::scope_exit completed([&] { active.erase(nonreal); });
       auto *declaration = isSgNonrealDecl(nonreal->get_declaration());
       ASSERT_not_null(declaration);
       bool changed = false;
@@ -16182,6 +16197,14 @@ static void construct_cloned_template_parameter_dependencies(
                                                          bound_aliased);
       ROSE_ASSERT(copy != nullptr && copy != nonreal);
       bindings.assignCopiedNodePair(nonreal, copy);
+    }
+    std::optional<SgCopyHelp::ConstructionScope> construction;
+    if (auto *owner = isSgNonrealType(type->get_parent())) {
+      // The new name adopts the copy of a type that the old one owns.
+      if (active.count(owner) != 0)
+        construction.emplace(bindings, owner);
+      else if (bindings.get_copiedNodeMap().count(owner) == 0)
+        return type;
     }
     return SageInterface::materializeTypeWithCopyMap(type, bindings, true);
   };

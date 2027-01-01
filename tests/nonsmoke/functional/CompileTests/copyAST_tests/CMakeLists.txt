@@ -312,7 +312,7 @@ set_tests_properties(copyAST_standard_library PROPERTIES
                      LABELS "COPYASTTEST;rex")
 
 # Names of templates whose arguments lead to declarations elsewhere
-foreach(_input IN ITEMS rex_copy_local_arguments)
+foreach(_input IN ITEMS rex_copy_local_arguments rex_copy_alias_arguments)
   add_test(
     NAME copyAST_${_input}
     COMMAND copyExample -rose:verbose 0 -std=c++17

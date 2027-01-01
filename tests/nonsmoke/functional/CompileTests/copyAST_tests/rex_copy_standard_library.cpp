@@ -7,6 +7,7 @@
 #include <memory>
 #include <numeric>
 #include <optional>
+#include <queue>
 #include <set>
 #include <sstream>
 #include <string>
@@ -32,12 +33,20 @@ int main() {
   std::optional<int> maybe =
       sorted.count(3) ? std::optional<int>(3) : std::nullopt;
   std::variant<int, std::string> either = names.at(2);
+  auto greater = [](int left, int right) { return left > right; };
+  std::set<int, decltype(greater)> reversed(greater);
+  reversed.insert(copy.begin(), copy.end());
+  std::priority_queue<int, std::vector<int>, decltype(greater)> queue(greater);
+  queue.push(5);
+  auto add = std::bind([](int left, int right) { return left + right; }, 1,
+                       std::placeholders::_1);
   std::ostringstream stream;
   stream << std::accumulate(values.begin(), values.end(), 0) << ' '
          << count["first"] + count["second"] << ' ' << twice(9) << ' '
          << std::get<0>(pair) + std::get<1>(pair) << ' ' << *text << ' '
          << shared->size() << ' ' << maybe.value_or(0) << ' '
-         << std::get<std::string>(either);
+         << std::get<std::string>(either) << ' ' << *reversed.begin() << ' '
+         << queue.top() << ' ' << add(6);
   std::cout << stream.str() << std::endl;
   return 0;
 }
