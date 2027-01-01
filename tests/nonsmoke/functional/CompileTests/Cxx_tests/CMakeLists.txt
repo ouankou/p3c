@@ -9669,6 +9669,7 @@ foreach(_source
   rex_frontend_nested_template_parameters
   rex_frontend_specialized_member_classes
   rex_frontend_specialized_friends
+  rex_frontend_static_member_types
   rex_frontend_template_name_scopes
   rex_frontend_symbol_labels
   rex_frontend_template_argument_qualifiers

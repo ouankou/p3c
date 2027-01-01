@@ -78272,7 +78272,10 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
   } else {
     visit_res = VisitDeclaratorDecl(var_decl, node);
   }
-  if (visit_res && source_group_owner == nullptr) {
+  // A variable whose text isn't written has the semantic type, which doesn't
+  // contain all written typedefs.
+  if (visit_res && variable_owns_lexical_source_surface &&
+      source_group_owner == nullptr) {
     // Capture the exact written/Sage type pair after the generic declaration
     // visitor has assigned its source range.  Translation-unit completion
     // validates the declaration's final structural output owner.  An active
