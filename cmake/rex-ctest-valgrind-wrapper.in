@@ -211,5 +211,10 @@ if [[ -n "${tool_path}" && -f "${tool_path}" ]]; then
   fi
 fi
 
+# A test that repeats a program to catch unlucky schedules needs it only once.
+export REX_TEST_UNDER_MEMCHECK=1
+# Teams that LLVM's OpenMP runtime keeps lose memory of the runtime. See
+# docs/REX_MEMORY_TOOLING.md.
+export KMP_HOT_TEAMS_MAX_LEVEL=0
 export LD_PRELOAD="${preloaded_library}${LD_PRELOAD:+:${LD_PRELOAD}}"
 run_checked_command "${real_valgrind}" "${args[@]}"

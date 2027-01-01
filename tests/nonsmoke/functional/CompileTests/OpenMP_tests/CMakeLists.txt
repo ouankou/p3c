@@ -499,7 +499,7 @@ function(add_rex_omp_program_roundtrip_test source mode)
     NAME OMPTEST_${_name}_program_${mode}
     WORKING_DIRECTORY ${_directory}
     COMMAND ${BASH_EXECUTABLE} -c
-      "set -e; source=\"$1\"; shift; \"$@\" -rose:skipfinalCompileStep -rose:output written_${source} -c \"$source\"; ${_compiler} -w \"$source\" -o expected; ${_compiler} -w written_${source} -o actual; ./expected > expected.txt; ./actual > actual.txt; cmp expected.txt actual.txt; \"$@\" -rose:skipfinalCompileStep -rose:skip_unparse -c written_${source}"
+      "set -e; source=\"$1\"; shift; \"$@\" -rose:skipfinalCompileStep -rose:output written_${source} -c \"$source\"; ${_compiler} -w \"$source\" -o expected; ${_compiler} -w written_${source} -o actual; ${_directory}/expected > expected.txt; ./actual > actual.txt; cmp expected.txt actual.txt; \"$@\" -rose:skipfinalCompileStep -rose:skip_unparse -c written_${source}"
       dummy ${CMAKE_CURRENT_SOURCE_DIR}/${source}
       $<TARGET_FILE:parseOmp> ${_flags})
   set_tests_properties(OMPTEST_${_name}_program_${mode} PROPERTIES

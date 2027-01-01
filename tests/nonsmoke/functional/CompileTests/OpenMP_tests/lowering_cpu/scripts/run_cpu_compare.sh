@@ -55,22 +55,12 @@ link_flags=(
   "-Wl,-rpath,${omp_runtime_dir}"
 )
 
-if [[ -n "${ROSE_TEST_SANITIZER_FLAGS:-}" ]]; then
-  read -r -a sanitizer_flags <<< "${ROSE_TEST_SANITIZER_FLAGS}"
-  compile_flags+=("${sanitizer_flags[@]}")
-  link_flags+=("${sanitizer_flags[@]}")
-fi
-
 canonicalize() {
   local in_file="$1"
   local out_file="$2"
   if [[ "$mode" == "sort" ]]; then
-    if [[ -s "$in_file" ]]; then
-      head -n 1 "$in_file" > "$out_file"
-      tail -n +2 "$in_file" | sort >> "$out_file"
-    else
-      : > "$out_file"
-    fi
+    sed -n 1p "$in_file" > "$out_file"
+    sed 1d "$in_file" | sort >> "$out_file"
   else
     cp "$in_file" "$out_file"
   fi
@@ -85,12 +75,14 @@ fail_with_diff() {
   exit 1
 }
 
+time_limit="$(awk -v scale="${ROSE_TEST_TIMEOUT_SCALE:-1}" 'BEGIN {print 30 * scale}')"
+
 run_program() {
   local program="$1"
   local threads="$2"
   local output="$3"
   local status=0
-  timeout 30s env OMP_NUM_THREADS="$threads" "$workdir/$program" \
+  timeout "${time_limit}s" env OMP_NUM_THREADS="$threads" "$workdir/$program" \
     > "$output.out" 2> "$output.err" || status=$?
   if [[ "$status" -ne 0 ]]; then
     echo "ERROR(${case_name}): $program with $threads threads ended with status $status (124: timeout)" >&2
@@ -99,10 +91,20 @@ run_program() {
   fi
 }
 
-# Build original source with LLVM OpenMP runtime.
+# Build original source with LLVM OpenMP runtime. This program comes from the
+# compiler alone and only provides the expected output, so neither sanitizers
+# nor Memcheck (see cmake/rex_memcheck.cmake) check it.
 if [[ "$mode" != "silent" ]]; then
   "$compiler" "${compile_flags[@]}" -c "$input_file" -o "$workdir/orig.o"
   "$compiler" "$workdir/orig.o" "${link_flags[@]}" -o "$workdir/orig.exe"
+fi
+
+if [[ -n "${ROSE_TEST_SANITIZER_FLAGS:-}" ]]; then
+  read -r -a sanitizer_flags <<< "${ROSE_TEST_SANITIZER_FLAGS}"
+  compile_flags+=("${sanitizer_flags[@]}")
+  link_flags+=("${sanitizer_flags[@]}")
+  # Teams that LLVM's runtime keeps lose memory (docs/REX_MEMORY_TOOLING.md).
+  export KMP_HOT_TEAMS_MAX_LEVEL=0
 fi
 
 # Lower and build transformed source.
@@ -171,9 +173,16 @@ export LD_LIBRARY_PATH="${omp_runtime_dir}:${LD_LIBRARY_PATH:-}"
 export KMP_TEAMS_THREAD_LIMIT=1024
 thread_counts=(2 4)
 repeats=5
+if [[ -n "${REX_TEST_UNDER_MEMCHECK:-}" ]]; then
+  # Valgrind runs one thread at a time and looks for errors in memory, not for
+  # an unlucky schedule. Threads that wait actively would take the others' time.
+  thread_counts=(2)
+  repeats=1
+  export OMP_WAIT_POLICY=passive
+fi
 
 for threads in "${thread_counts[@]}"; do
-  for i in $(seq 1 "$repeats"); do
+  for ((i = 1; i <= repeats; ++i)); do
     if [[ "$mode" == "silent" ]]; then
       : > "$workdir/orig_${threads}_${i}.out"
       : > "$workdir/orig_${threads}_${i}.err"

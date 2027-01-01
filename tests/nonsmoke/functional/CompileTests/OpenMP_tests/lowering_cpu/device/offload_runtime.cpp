@@ -24,6 +24,10 @@
 #include <utility>
 #include <vector>
 
+#if __has_include(<valgrind/valgrind.h>)
+#include <valgrind/valgrind.h>
+#endif
+
 cuda_dimensions gridDim, blockDim, blockIdx, threadIdx;
 
 [[noreturn]] static void fail(const std::string &message) {
@@ -279,7 +283,8 @@ static std::vector<Thread> threads;
 static ucontext_t scheduler;
 static size_t current_thread;
 
-static void runThread() {
+// Only the device file knows the type of a kernel.
+__attribute__((no_sanitize("function"))) static void runThread() {
   void **p = parameters;
   current_kernel(p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9],
                  p[10], p[11], p[12], p[13], p[14], p[15], p[16], p[17], p[18],
@@ -316,7 +321,14 @@ static void runBlock() {
     threads.resize(count);
   for (size_t i = 0; i < count; ++i) {
     Thread &thread = threads[i];
-    thread.stack.resize(1 << 18);
+    if (thread.stack.empty()) {
+      thread.stack.resize(1 << 18);
+#ifdef VALGRIND_STACK_REGISTER
+      // Otherwise Memcheck takes the change to another stack for a large frame.
+      VALGRIND_STACK_REGISTER(thread.stack.data(),
+                              thread.stack.data() + thread.stack.size());
+#endif
+    }
     getcontext(&thread.context);
     thread.context.uc_stack.ss_sp = thread.stack.data();
     thread.context.uc_stack.ss_size = thread.stack.size();

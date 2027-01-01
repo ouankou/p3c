@@ -220,6 +220,25 @@ boundary merely to make a report disappear: first prove that the process is
 external to p3c, and keep the boundary tied to the configured tool or an exact
 harness utility.
 
+The tests of the OpenMP lowering run a program that p3c lowered and compare it
+with the program that the compiler alone builds from the same source.  The
+former is checked, but the latter contains nothing from p3c and only provides
+the expected output: Memcheck skips it by its path in the build tree, and the
+sanitizer build compiles it without sanitizers.  Clang's own OpenMP code has
+errors that sanitizers report, such as misaligned copies for tasks.  Under
+Memcheck each lowered program runs once with two threads instead of ten times:
+the repetitions look for unlucky schedules, and the same programs run ten times
+with sanitizers.
+
+LLVM's OpenMP runtime keeps the threads and the team of a region for the next
+one.  It loses memory of its own there (`kmp_runtime.cpp` of LLVM 23.1.4):
+`__kmp_reallocate_team_arrays` makes room for more threads in a team without
+freeing the dispatch buffers of the others, and nothing frees the list of teams
+(`th_hot_teams`) of a thread that waits in the pool.  The checked programs run
+with `KMP_HOT_TEAMS_MAX_LEVEL=0`, so the runtime keeps no teams.  A suppression
+would have to name `___kmp_allocate`, which the tasks of lowered code need, too,
+and would hide tasks that never start.
+
 Executable-script tests are also kept inside the instrumentation boundary.
 The wrapper resolves a valid shebang to its real interpreter before starting
 Valgrind, then passes the script as the interpreter's first source argument.
