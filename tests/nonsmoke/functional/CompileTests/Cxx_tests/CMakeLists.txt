@@ -9628,6 +9628,7 @@ foreach(_source
   rex_frontend_label_declarations
   rex_frontend_deleted_functions
   rex_frontend_early_member_class
+  rex_frontend_member_arguments
   rex_frontend_member_pointer_parentheses
   rex_frontend_late_member_types
   rex_frontend_member_friends
