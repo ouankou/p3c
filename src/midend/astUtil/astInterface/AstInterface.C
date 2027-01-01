@@ -3581,18 +3581,8 @@ bool AstInterface::IsFunctionCall(const AstNodePtr &_s, AstNodePtr *fname,
       SgType *t = function_expression != nullptr
                       ? function_expression->get_type()
                       : nullptr;
-      if (t != nullptr) {
-        t = t->stripType(
-            SgType::STRIP_TYPEDEF_TYPE | SgType::STRIP_MODIFIER_TYPE |
-            SgType::STRIP_REFERENCE_TYPE | SgType::STRIP_RVALUE_REFERENCE_TYPE);
-      }
-      if (SgPointerType *pointer_type = isSgPointerType(t)) {
-        t = pointer_type->get_base_type();
-        if (t != nullptr) {
-          t = t->stripTypedefsAndModifiers();
-        }
-      }
-      ftype = isSgFunctionType(t);
+      ftype =
+          t != nullptr ? isSgFunctionType(Rose::AST::calledType(t)) : nullptr;
       if (ftype != 0) {
         SgTypePtrList atypes = ftype->get_arguments();
         for (SgTypePtrList::const_iterator p = atypes.begin();
@@ -3746,6 +3736,10 @@ std::optional<std::string> astInterfaceSemanticTypeName(SgType *type,
     }
     return name;
   }
+  // decltype(x) and typeof(x) have the name of the type that they mean.
+  if (isSgDeclType(type) != nullptr || isSgTypeOfType(type) != nullptr)
+    if (SgType *meaning = Rose::AST::spelledType(type))
+      return astInterfaceSemanticTypeName(meaning, use_global_name);
   const auto surround =
       [use_global_name](
           const std::string &before, SgType *base,

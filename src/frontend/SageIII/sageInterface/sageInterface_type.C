@@ -690,6 +690,15 @@ int getDimensionCount(SgType *mytype) {
   }
   return dimension;
 }
+
+// The type that decltype(x) or typeof(x) means.  Null if only an instance of
+// the template around it has one.
+static SgType *typeOfOperand(SgType *type) {
+  SgType *result = Rose::AST::spelledType(type);
+  return result != nullptr && !Rose::AST::isDependentType(result) ? result
+                                                                  : nullptr;
+}
+
 bool isDefaultConstructible(SgType *type) {
   ROSE_ASSERT(type != nullptr);
   switch (type->variantT()) {
@@ -698,6 +707,12 @@ bool isDefaultConstructible(SgType *type) {
 
   case V_SgModifierType:
     return isDefaultConstructible(isSgModifierType(type)->get_base_type());
+
+  case V_SgDeclType:
+  case V_SgTypeOfType: {
+    SgType *result = typeOfOperand(type);
+    return result != nullptr && isDefaultConstructible(result);
+  }
 
   case V_SgClassType: {
     SgClassDeclaration *decl =
@@ -743,6 +758,7 @@ bool isDefaultConstructible(SgType *type) {
   }
 
   case V_SgTemplateType:
+  case V_SgAutoType:
     return false;
 
   case V_SgReferenceType:
@@ -809,8 +825,13 @@ bool isCopyConstructible(SgType *type) {
   case V_SgFunctionType:
   case V_SgMemberFunctionType:
   case V_SgTypeEllipse:
-  case V_SgDeclType:
     return false;
+
+  case V_SgDeclType:
+  case V_SgTypeOfType: {
+    SgType *result = typeOfOperand(type);
+    return result != nullptr && isCopyConstructible(result);
+  }
 
   case V_SgClassType: {
     SgClassDeclaration *decl =
@@ -864,6 +885,7 @@ bool isCopyConstructible(SgType *type) {
   }
 
   case V_SgTemplateType:
+  case V_SgAutoType:
     return false;
 
   case V_SgTypeSigned128bitInteger:
@@ -935,8 +957,13 @@ bool isAssignable(SgType *type) {
   case V_SgReferenceType:
   case V_SgRvalueReferenceType:
   case V_SgTypeEllipse:
-  case V_SgDeclType:
     return false;
+
+  case V_SgDeclType:
+  case V_SgTypeOfType: {
+    SgType *result = typeOfOperand(type);
+    return result != nullptr && isAssignable(result);
+  }
 
   case V_SgClassType: {
     SgClassDeclaration *decl =
@@ -1005,6 +1032,7 @@ bool isAssignable(SgType *type) {
   }
 
   case V_SgTemplateType:
+  case V_SgAutoType:
     return false;
 
   case V_SgTypeSigned128bitInteger:
