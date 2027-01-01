@@ -1894,7 +1894,7 @@ add_test(
      for mode in '' -rose:unparse_tokens -rose:unparseHeaderFiles; do \
        $<TARGET_FILE:testTranslator> -w -rose:verbose 0 \$mode \$name -o program; \
        ./program; \
-       pragmas rose_\$name | diff expected -; \
+       pragmas rose_\$name > actual; diff expected actual; \
        rm program; \
      done"
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
@@ -1913,7 +1913,7 @@ add_test(
      mkdir rex_frontend_directive_comments; \
      cd rex_frontend_directive_comments; \
      cp ${CMAKE_CURRENT_SOURCE_DIR}/\$name .; \
-     seq -f C%g 40 > expected; \
+     printf 'C%d\\n' {1..40} > expected; \
      for mode in '' -rose:unparse_tokens -rose:unparseHeaderFiles -rose:openmp:parse_only -rose:openmp:ast_only; do \
        $<TARGET_FILE:testTranslator> -w -rose:verbose 0 \$mode \$name -o program; \
        ./program; \
