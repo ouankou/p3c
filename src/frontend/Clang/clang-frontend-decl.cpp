@@ -75882,16 +75882,14 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
             first_type_range.getBegin() == current_type_range.getBegin() &&
             first_type_range.getEnd() == current_type_range.getEnd();
         if (same_semantic_type && same_exact_type_surface) {
-          SgType *first_type = first_initialized_name->get_type();
-          SgType *first_source_type =
-              first_initialized_name->get_cxx_source_type();
+          // The variables share the type as it is written.
           if (written_variable_type_contains_auto)
             shared_group_type = first_initialized_name->get_auto_decltype();
-          else if (SageInterface::isCompletedByDeclaration(first_source_type,
-                                                           first_type))
+          else if (SgType *first_source_type =
+                       first_initialized_name->get_cxx_source_type())
             shared_group_type = first_source_type;
           else
-            shared_group_type = first_type;
+            shared_group_type = first_initialized_name->get_type();
           if (shared_group_type == nullptr ||
               first_sage_variable->get_parent() != active_source_group) {
             fprintf(stderr,
