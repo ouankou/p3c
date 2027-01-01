@@ -1452,6 +1452,39 @@ SgDeclarationStatement *template_of_template_id(const SgNonrealDecl *name) {
              : nullptr;
 }
 
+// The name in front of the last `::` of a dependent name, if any
+SgNonrealDecl *qualifier_of(const SgNonrealDecl *name) {
+  auto *scope = isSgDeclarationScope(name->get_scope());
+  return scope != nullptr
+             ? isSgNonrealDecl(SageBuilder::getDeclarationScopeOwner(scope))
+             : nullptr;
+}
+
+// The name that a dependent name begins with if that is the name of a template,
+// as `box<T>` in `box<T>::item`, or else null
+SgNonrealDecl *first_template_id(SgNonrealDecl *name) {
+  while (SgNonrealDecl *qualifier = qualifier_of(name))
+    name = qualifier;
+  return template_of_template_id(name) != nullptr ? name : nullptr;
+}
+
+// Whether the name of a type needs no other qualifier than its own.  A name
+// such as `box<T>::item` needs the qualifier of `box`.
+bool carries_whole_qualifier(const SgType *type) {
+  const SgType *terminal = type->stripType(
+      SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_REFERENCE_TYPE |
+      SgType::STRIP_RVALUE_REFERENCE_TYPE | SgType::STRIP_POINTER_TYPE |
+      SgType::STRIP_ARRAY_TYPE);
+  if (si::typeCarriesWrittenNonrealQualification(terminal))
+    return true;
+  auto *name = isSgNonrealType(terminal);
+  if (!si::typeHasSemanticNonrealQualificationChain(terminal))
+    return false;
+  auto *declaration = isSgNonrealDecl(name->get_declaration());
+  return declaration->get_has_global_qualifier() ||
+         first_template_id(declaration) == nullptr;
+}
+
 // Whether a node belongs to a declaration, also as a part of a member that is
 // defined outside of it
 bool belongs_to_declaration(SgNode *node,
@@ -1822,6 +1855,11 @@ bool type_graph_references_exact_declaration(
           visitArguments(nonrealDeclaration->get_tpl_args())) {
         return true;
       }
+      SgNonrealDecl *qualifier = nonrealDeclaration != nullptr
+                                     ? qualifier_of(nonrealDeclaration)
+                                     : nullptr;
+      if (qualifier != nullptr && visit(qualifier->get_type()))
+        return true;
     }
     if (SgTemplateType *templateType = isSgTemplateType(type);
         templateType != nullptr &&
@@ -5418,8 +5456,7 @@ void NameQualificationTraversal::applyExplicitSemanticTypeUse(
           bool globalQualification = false;
           bool typeElaboration = false;
           std::string qualifier;
-          if (!SageInterface::typeCarriesIntrinsicNonrealQualification(
-                  explicitSemanticTypeUse)) {
+          if (!carries_whole_qualifier(explicitSemanticTypeUse)) {
             SgScopeStatement *declarationScope =
                 traverseNonrealDeclForCorrectScope(declaration);
             qualifier = setNameQualificationSupport(
@@ -5504,8 +5541,7 @@ void NameQualificationTraversal::applyExplicitSemanticTypeUse(
         bool globalQualification = false;
         bool typeElaboration = false;
         std::string qualifier;
-        if (!SageInterface::typeCarriesIntrinsicNonrealQualification(
-                explicitSemanticTypeUse)) {
+        if (!carries_whole_qualifier(explicitSemanticTypeUse)) {
           SgScopeStatement *declarationScope =
               traverseNonrealDeclForCorrectScope(declaration);
           qualifier = setNameQualificationSupport(
@@ -8938,6 +8974,11 @@ NameQualificationTraversal::getDeclarationAssociatedWithType(SgType *type) {
   ASSERT_not_null(type);
 
   SgDeclarationStatement *declaration = associatedDeclaration(type);
+  // The type writes all of a dependent name, and the qualifier in front of it
+  // is the one of its first name.
+  if (SgNonrealDecl *name = isSgNonrealDecl(declaration))
+    if (SgNonrealDecl *first = first_template_id(name))
+      declaration = first;
 
   if (declaration != NULL) {
     // Explicit class specializations can require the defining declaration so
@@ -9131,6 +9172,8 @@ void NameQualificationTraversal::
             evaluateNameQualificationForNonrealDeclarationChain(
                 nrdecl, effectiveScope, positionStatement);
 
+            if (SgNonrealDecl *first = first_template_id(nrdecl))
+              nrdecl = first;
             if (nrdecl->get_templateDeclaration() != NULL) {
               int amountOfNameQualificationRequired =
                   nameQualificationDepth(nrdecl->get_templateDeclaration(),
@@ -9714,7 +9757,7 @@ void NameQualificationTraversal::traverseType(SgType *type,
       NameQualificationResult result = {"", 0, false, false};
       SgType *declaratorBase = functionArgumentDeclaratorBase(argumentType);
       const bool typeOwnsIntrinsicQualification =
-          SageInterface::typeCarriesIntrinsicNonrealQualification(argumentType);
+          carries_whole_qualifier(argumentType);
       const bool hasSourceQualification = apply_source_qualification_payload(
           qualificationUseSite, "source-function-argument-type",
           qualificationUseSite->get_source_type_qualification_present(),
@@ -13587,7 +13630,7 @@ NameQualificationTraversal::evaluateInheritedAttribute(
 
     if (lambdaExpression->get_explicit_return_type()) {
       SgType *returnType = lambdaFunction->get_orig_return_type();
-      if (si::typeCarriesIntrinsicNonrealQualification(returnType) ||
+      if (carries_whole_qualifier(returnType) ||
           function_return_type_has_exact_nonreal_source_spelling(lambdaFunction,
                                                                  returnType)) {
         record_exact_nonreal_return_source_spelling(lambdaFunction, returnType,
@@ -13833,7 +13876,7 @@ NameQualificationTraversal::evaluateInheritedAttribute(
                                     result);
     } else {
       SgDeclarationStatement *classDeclaration =
-          associatedDeclaration(ownerType);
+          getDeclarationAssociatedWithType(ownerType);
       ASSERT_not_null(classDeclaration);
       const int depth = nameQualificationDepth(classDeclaration, currentScope,
                                                positionStatement);
@@ -14163,7 +14206,7 @@ NameQualificationTraversal::evaluateInheritedAttribute(
     SgType *returnType = functionDeclaration->get_orig_return_type();
     ASSERT_not_null(returnType);
 
-    if (si::typeCarriesIntrinsicNonrealQualification(returnType) ||
+    if (carries_whole_qualifier(returnType) ||
         function_return_type_has_exact_nonreal_source_spelling(
             functionDeclaration, returnType)) {
       record_exact_nonreal_return_source_spelling(
@@ -14330,7 +14373,7 @@ NameQualificationTraversal::evaluateInheritedAttribute(
     SgType *returnType = memberFunctionDeclaration->get_orig_return_type();
     ASSERT_not_null(returnType);
 
-    if (si::typeCarriesIntrinsicNonrealQualification(returnType) ||
+    if (carries_whole_qualifier(returnType) ||
         function_return_type_has_exact_nonreal_source_spelling(
             memberFunctionDeclaration, returnType)) {
       record_exact_nonreal_return_source_spelling(
@@ -14559,7 +14602,7 @@ NameQualificationTraversal::evaluateInheritedAttribute(
     SgType *baseType = typedefDeclaration->get_base_type();
     ASSERT_not_null(baseType);
     SgDeclarationStatement *baseTypeDeclaration =
-        associatedDeclaration(baseType);
+        getDeclarationAssociatedWithType(baseType);
 
     SgPointerMemberType *pointerMemberType = isSgPointerMemberType(baseType);
     if (pointerMemberType != NULL) {
@@ -15507,7 +15550,8 @@ NameQualificationTraversal::evaluateInheritedAttribute(
     SgType *initializerType = constructorInitializer->get_type();
     ASSERT_not_null(initializerType);
     const bool typeAlreadySpellsConstructorName =
-        isSgNonrealType(initializerType) != nullptr;
+        isSgNonrealType(initializerType) != nullptr &&
+        carries_whole_qualifier(initializerType);
     SgDeclarationStatement *typeDeclaration =
         getDeclarationAssociatedWithType(initializerType);
 
@@ -15756,7 +15800,7 @@ NameQualificationTraversal::evaluateInheritedAttribute(
       SgScopeStatement *currentScope = inheritedAttribute.get_currentScope();
       ASSERT_not_null(currentScope);
       if (SgDeclarationStatement *declaration =
-              associatedDeclaration(writtenType)) {
+              getDeclarationAssociatedWithType(writtenType)) {
         setNameQualification(aggregateInitializer, declaration,
                              nameQualificationDepth(declaration, currentScope,
                                                     currentStatement));
@@ -16378,7 +16422,7 @@ NameQualificationTraversal::evaluateInheritedAttribute(
           qualifiedType->stripType(SgType::STRIP_POINTER_TYPE);
 
       SgDeclarationStatement *associatedTypeDeclaration =
-          associatedDeclaration(strippedQualifiedType);
+          getDeclarationAssociatedWithType(strippedQualifiedType);
 
       SgPointerMemberType *pointerMemberType =
           isSgPointerMemberType(strippedQualifiedType);
@@ -17077,7 +17121,9 @@ scopeForPointerMemberTypeQualification(SgDeclarationStatement *declaration) {
 
   SgScopeStatement *scope = NULL;
   if (SgNonrealDecl *nrdecl = isSgNonrealDecl(declaration)) {
-    if (!nrdecl->get_is_template_param()) {
+    if (SgDeclarationStatement *target = template_of_template_id(nrdecl)) {
+      scope = target->get_scope();
+    } else if (!nrdecl->get_is_template_param()) {
       scope = nrdecl->get_scope();
     }
   } else {
@@ -18051,9 +18097,8 @@ void NameQualificationTraversal::setNameQualificationOnType(
   SgScopeStatement *scope = traverseNonrealDeclForCorrectScope(declaration);
   const bool preserveWrittenTypeSpelling =
       initializedName->get_source_type_qualification_present();
-
   const bool typeOwnsIntrinsicNonrealQualification =
-      si::typeCarriesIntrinsicNonrealQualification(qualificationType);
+      carries_whole_qualifier(qualificationType);
   string qualifier = setNameQualificationSupport(
       initializedName, scope, amountOfNameQualificationRequired,
       outputNameQualificationLength, outputGlobalQualification,
@@ -18200,7 +18245,6 @@ void NameQualificationTraversal::setNameQualificationOnType(
         initializedName->get_source_type_qualification_tokens(), qualifier,
         outputNameQualificationLength, outputGlobalQualification,
         outputTypeEvaluation);
-
   } else if (typeOwnsIntrinsicNonrealQualification) {
     // The typed nonreal chain already owns the semantic path to its terminal.
     // A contextual qualifier derived from the terminal declaration would
@@ -18229,7 +18273,6 @@ void NameQualificationTraversal::setNameQualificationOnType(
   ROSE_ASSERT(outputTypeEvaluation == false || preserveWrittenTypeSpelling);
   if (initializedName->get_type_elaboration_required_for_type())
     outputTypeEvaluation = true;
-
 
   auto [type_entry, type_inserted] =
       qualifiedNameMapForTypes.emplace(initializedName, qualifier);
@@ -18454,7 +18497,8 @@ void NameQualificationTraversal::setNameQualification(
     typeCarriesWrittenNonrealQualification =
         si::typeCarriesWrittenNonrealQualification(sourceSpelledType);
     typeHasSemanticNonrealQualificationChain =
-        si::typeHasSemanticNonrealQualificationChain(sourceSpelledType);
+        !typeCarriesWrittenNonrealQualification &&
+        carries_whole_qualifier(sourceSpelledType);
   } else if (auto *dependent =
                  isSgNonrealDecl(templateArgument->get_templateDeclaration())) {
     // The names in front of a dependent template are a part of it.
@@ -18572,7 +18616,7 @@ void NameQualificationTraversal::setNameQualification(
   getExplicitQualifierLength(exp, effectiveNameQualification);
   string qualifier;
   if (sourceReferencedType != nullptr &&
-      si::typeCarriesIntrinsicNonrealQualification(sourceReferencedType)) {
+      carries_whole_qualifier(sourceReferencedType)) {
     // A source-dependent type owns its nested-name path through an exact
     // source payload or its typed SgNonrealDecl chain. Applying the terminal
     // declaration's computed qualifier to the root of that same chain

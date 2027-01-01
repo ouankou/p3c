@@ -66,9 +66,4 @@ bool typeHasSemanticNonrealQualificationChain(const SgType *type) {
   return nonrealTypeHasSemanticQualificationChain(isSgNonrealType(stripped));
 }
 
-bool typeCarriesIntrinsicNonrealQualification(const SgType *type) {
-  return typeCarriesWrittenNonrealQualification(type) ||
-         typeHasSemanticNonrealQualificationChain(type);
-}
-
 } // namespace SageInterface
