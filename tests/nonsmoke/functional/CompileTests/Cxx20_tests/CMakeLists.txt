@@ -760,6 +760,7 @@ foreach(_source
   rex_frontend_lambda_return_types
   rex_frontend_lambda_specifiers
   rex_frontend_signature_lambdas
+  rex_frontend_standard_concepts
   rex_frontend_using_concepts
   )
   rex_add_header_roundtrip_test(${_source} c++20 Cxx20_tests)

@@ -601,6 +601,13 @@ void Grammar::setUpSupport() {
       "SgStringList", "frontendExternalOwnershipPathList", "",
       NO_CONSTRUCTOR_PARAMETER, BUILD_LIST_ACCESS_FUNCTIONS, NO_TRAVERSAL,
       NO_DELETE);
+  // The headers of the compiler and the system among them, such as <vector>.
+  // The AST only has the declarations of them that the program needs, so these
+  // files can't be written.
+  SourceFile.setDataPrototype("SgStringList", "frontendCompilerIncludePathList",
+                              "", NO_CONSTRUCTOR_PARAMETER,
+                              BUILD_LIST_ACCESS_FUNCTIONS, NO_TRAVERSAL,
+                              NO_DELETE);
   // Imported modules and materialized header wrappers belong to the requesting
   // translation unit and are not lexical project inputs.
   SourceFile.setDataPrototype("SgFileList*", "frontendExternalFileList",
