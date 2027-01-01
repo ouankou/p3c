@@ -235,8 +235,24 @@ std::vector<SgSymbol *> usedSymbols(SgUsingDeclarationStatement *used,
   return result;
 }
 
-// The namespace, the class or the enumeration that the symbol names
+// The class that the symbol names, if it is an instance of a class template
+// that the tree only declares, because nothing but directives uses its members
+SgTemplateInstantiationDecl *declaredInstance(SgSymbol *symbol) {
+  auto *type = isSgClassSymbol(symbol) != nullptr || isTypedef(symbol)
+                   ? isSgClassType(Rose::AST::unspelledType(symbol->get_type()))
+                   : nullptr;
+  auto *instance = type != nullptr
+                       ? isSgTemplateInstantiationDecl(type->get_declaration())
+                       : nullptr;
+  return instance != nullptr && definitionOf(instance) == nullptr ? instance
+                                                                  : nullptr;
+}
+
+// The namespace, the class or the enumeration that the symbol names.  The
+// template tells what the members of an unknown instance are.
 SgNode *qualifierOf(SgSymbol *symbol) {
+  if (auto *instance = declaredInstance(symbol))
+    return definitionOf(instance->get_templateDeclaration());
   if (auto *name = isSgNamespaceSymbol(symbol))
     return namespaceScope(
         name->get_aliasDeclaration() != nullptr
@@ -393,47 +409,35 @@ onlyFunctions(const std::vector<SgSymbol *> &symbols) {
   return result;
 }
 
-bool isDependentArgument(SgTemplateArgument *argument) {
-  if (SgType *type = argument->get_type())
-    return Rose::AST::isDependentType(type);
-  SgExpression *value = argument->get_expression();
-  if (value == nullptr)
-    return false;
-  const std::vector<SgNode *> parts =
-      NodeQuery::querySubTree(value, V_SgExpression);
-  return std::any_of(parts.begin(), parts.end(), [](SgNode *part) {
-    return isSgTemplateParameterVal(part) != nullptr ||
-           isSgNonrealRefExp(part) != nullptr;
-  });
-}
-
 bool hasDependentArguments(const DirectiveNames::Component &component) {
   return component.template_arguments != nullptr &&
          std::any_of(component.template_arguments->begin(),
-                     component.template_arguments->end(), isDependentArgument);
+                     component.template_arguments->end(),
+                     Rose::AST::isDependentArgument);
 }
 
-// Whether the name with its arguments means something that only an instance of
-// a template around the directive tells
-bool isDependentTemplate(const std::vector<SgSymbol *> &symbols,
-                         const DirectiveNames::Component &component) {
-  return hasDependentArguments(component) &&
-         std::any_of(symbols.begin(), symbols.end(), [](SgSymbol *symbol) {
-           return isSgTemplateClassSymbol(symbol) != nullptr ||
-                  isSgTemplateFunctionSymbol(symbol) != nullptr ||
-                  isSgTemplateMemberFunctionSymbol(symbol) != nullptr ||
-                  isSgTemplateVariableSymbol(symbol) != nullptr;
-         });
+bool isTemplate(SgSymbol *symbol) {
+  return isSgTemplateClassSymbol(symbol) != nullptr ||
+         isSgTemplateFunctionSymbol(symbol) != nullptr ||
+         isSgTemplateMemberFunctionSymbol(symbol) != nullptr ||
+         isSgTemplateVariableSymbol(symbol) != nullptr ||
+         isSgTemplateTypedefSymbol(symbol) != nullptr;
 }
 
-// The class template that the only symbol names, or null
-SgDeclarationStatement *
-classTemplateOf(const std::vector<SgSymbol *> &symbols) {
-  auto *symbol =
-      symbols.size() == 1 ? isSgTemplateClassSymbol(symbols.front()) : nullptr;
-  return symbol != nullptr
-             ? symbol->get_declaration()->get_firstNondefiningDeclaration()
-             : nullptr;
+// What the only symbol names, or null.  A dependent name that uses an alias
+// template needs the type, too, which only an instance tells.
+SgDeclarationStatement *declarationOf(const std::vector<SgSymbol *> &symbols) {
+  if (symbols.size() != 1 ||
+      isSgTemplateTypedefSymbol(symbols.front()) != nullptr)
+    return nullptr;
+  SgNode *declared = symbols.front()->get_symbol_basis();
+  if (auto *variable = isSgInitializedName(declared))
+    declared = variable->get_declaration();
+  auto *declaration = isSgDeclarationStatement(declared);
+  ROSE_ASSERT(declaration != nullptr);
+  return declaration->get_firstNondefiningDeclaration() != nullptr
+             ? declaration->get_firstNondefiningDeclaration()
+             : declaration;
 }
 
 // The name of a class that depends on a template, or null
@@ -526,7 +530,6 @@ copyArguments(const DirectiveNames::Component &component) {
   if (component.template_arguments != nullptr)
     for (SgTemplateArgument *argument : *component.template_arguments) {
       copies.push_back(SageInterface::deepCopy(argument));
-      SageInterface::removeSourcePositions(copies.back());
     }
   return copies;
 }
@@ -1056,6 +1059,7 @@ DirectiveNames::find(const std::vector<Component> &components, bool global,
   ROSE_ASSERT(!components.empty());
   SgNode *qualifier =
       global ? SageInterface::getGlobalScope(directive_) : nullptr;
+  bool is_known = true;
   for (size_t index = 0;; ++index) {
     const std::string &name = components[index].name;
     const bool is_last = index + 1 == components.size();
@@ -1065,7 +1069,9 @@ DirectiveNames::find(const std::vector<Component> &components, bool global,
       found.symbols = namesInQualifier(qualifier, name, kind_here);
     else
       found = namesAtDirective(name, kind_here);
-    if (isDependentTemplate(found.symbols, components[index])) {
+    const bool is_template =
+        std::any_of(found.symbols.begin(), found.symbols.end(), isTemplate);
+    if (is_template && hasDependentArguments(components[index])) {
       found.is_dependent = true;
       if (!is_last)
         found.symbols.clear();
@@ -1074,13 +1080,25 @@ DirectiveNames::find(const std::vector<Component> &components, bool global,
     if (components[index].template_arguments != nullptr) {
       Symbols instances =
           instancesOf(found.symbols, *components[index].template_arguments);
-      if (is_last || !instances.empty())
+      // The tree has no instance that the program uses only in directives.
+      if (instances.empty() && is_template)
+        is_known = false;
+      else
         found.symbols = std::move(instances);
     }
+    if (!is_last && std::any_of(found.symbols.begin(), found.symbols.end(),
+                                declaredInstance))
+      is_known = false;
+    found.is_dependent = !is_known;
     if (is_last)
       return found;
     if (found.parameter != nullptr) {
       found.is_dependent = true;
+      return found;
+    }
+    if (!is_known &&
+        std::none_of(found.symbols.begin(), found.symbols.end(), qualifierOf)) {
+      found.symbols.clear();
       return found;
     }
     qualifier = requireQualifier(found.symbols, name);
@@ -1119,7 +1137,7 @@ DirectiveNames::buildDependentType(const std::vector<Component> &components,
     const bool has_known_qualifier = is_known;
     SgTemplateParameter *parameter = nullptr;
     int parameter_position = 0;
-    SgDeclarationStatement *class_template = nullptr;
+    SgDeclarationStatement *declared = nullptr;
     if (is_known && (!is_last || component.template_arguments != nullptr)) {
       const Kind kind = is_last ? Kind::value_or_type : Kind::qualifier;
       Found found;
@@ -1134,7 +1152,11 @@ DirectiveNames::buildDependentType(const std::vector<Component> &components,
             isSgDeclarationStatement(parameter->get_parent()));
         is_known = false;
       } else if (component.template_arguments != nullptr) {
-        class_template = classTemplateOf(found.symbols);
+        declared = declarationOf(found.symbols);
+        is_known = false;
+      } else if (std::any_of(found.symbols.begin(), found.symbols.end(),
+                             declaredInstance)) {
+        declared = declarationOf(found.symbols);
         is_known = false;
       } else {
         qualifier = requireQualifier(found.symbols, component.name);
@@ -1143,14 +1165,16 @@ DirectiveNames::buildDependentType(const std::vector<Component> &components,
       }
     }
     const SgTemplateArgumentPtrList arguments = copyArguments(component);
-    if (component.template_arguments != nullptr && class_template == nullptr)
-      class_template =
+    for (SgTemplateArgument *argument : arguments)
+      SageInterface::removeSourcePositions(argument);
+    if (component.template_arguments != nullptr && declared == nullptr)
+      declared =
           SageBuilder::buildSemanticNonrealType(component.name, scope, nullptr)
               ->get_declaration();
     SgNonrealType *type = SageBuilder::buildSemanticNonrealType(
         component.name, scope,
         component.template_arguments != nullptr ? &arguments : nullptr,
-        class_template);
+        declared);
     auto *declaration = isSgNonrealDecl(type->get_declaration());
     if (parameter != nullptr) {
       declaration->set_is_template_param(true);
@@ -1161,6 +1185,8 @@ DirectiveNames::buildDependentType(const std::vector<Component> &components,
     }
     if (has_known_qualifier)
       declaration->set_suppress_typename(true);
+    if (component.has_template_keyword)
+      declaration->set_has_template_keyword(true);
     if (is_last) {
       declaration->set_has_global_qualifier(global);
       return type;
@@ -1197,9 +1223,10 @@ SgType *DirectiveNames::findType(const std::vector<Component> &components,
       find(components, global, is_tag ? Kind::tag : Kind::value_or_type);
   // Without "typename", a name behind a dependent one is a value.
   if (found.is_dependent)
-    return classTemplateOf(found.symbols) != nullptr
-               ? buildDependentType(components, global)
-               : nullptr;
+    return found.symbols.empty() || std::any_of(found.symbols.begin(),
+                                                found.symbols.end(), isValue)
+               ? nullptr
+               : buildDependentType(components, global);
   if (found.parameter != nullptr)
     return found.parameter->get_parameterType() ==
                    SgTemplateParameter::type_parameter
