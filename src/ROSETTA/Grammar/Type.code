@@ -581,18 +581,17 @@ void SgType::post_construction_initialization() {
 
 namespace {
 template <class Primitive> Primitive *createPrimitiveType() {
-  std::unique_ptr<Primitive> candidate(new Primitive());
-
-  const SgName name = candidate->get_mangled();
+  // All nodes of such a class have the same name.
+  static const SgName name = std::make_unique<Primitive>()->get_mangled();
   auto *table = SgNode::get_globalTypeTable();
   ASSERT_not_null(table);
   SgType *existing = table->lookup_type(name);
   if (existing == nullptr) {
-    table->insert_type(name, candidate.get());
-    return candidate.release();
+    auto type = std::make_unique<Primitive>();
+    table->insert_type(name, type.get());
+    return type.release();
   }
-  if (existing->variantT() != candidate->variantT() ||
-      existing == candidate.get()) {
+  if (existing->variantT() != VariantT(Primitive::static_variant)) {
     fprintf(stderr, "REX_AST_INVARIANT[primitive-type-interning]: "
                     "cached semantic primitive has contradictory "
                     "identity\n");
