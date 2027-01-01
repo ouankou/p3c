@@ -329,8 +329,7 @@ RoupExpressions::Name::Name(const RoupExpressions &expressions,
 RoupExpressions::Name::~Name() {
   for (const SgTemplateArgumentPtrList &arguments : arguments_)
     for (SgTemplateArgument *argument : arguments)
-      SageInterface::deleteAST(argument,
-                               SageInterface::DeleteAstMode::kRequireIsolated);
+      SageInterface::discardAST(argument);
 }
 
 std::string RoupExpressions::spelling(const RoupSpan &span) const {
@@ -753,7 +752,7 @@ SgType *RoupExpressions::buildType(const RoupCType &type) const {
       return nullptr;
     SgExpression *bound = build(*kind.array.bound.expression);
     if (!SageInterface::evaluateConstIntegerExpression(bound).hasValue_) {
-      SageInterface::deleteAST(bound);
+      SageInterface::discardAST(bound);
       return nullptr;
     }
     result = SageBuilder::buildArrayType(result, bound);
