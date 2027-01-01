@@ -1409,11 +1409,14 @@ SgNonrealType::SgNonrealType(const SgNonrealType &X)
 }
 
 void SgNonrealType::post_construction_initialization() {
-  const bool copying = SgCopyHelp::isConstructorOfCopy(this);
-  if (!copying)
+  const auto *original = SgCopyHelp::originalOfConstructor(this);
+  if (original == nullptr)
     validate_aliased_type();
   ROSE_ASSERT(p_owned_aliased_types.empty());
-  if (p_aliased_type == nullptr)
+  // Several names can stand for the same type.  Its copy belongs to the copy of
+  // the name that owns the type.
+  if (p_aliased_type == nullptr ||
+      (original != nullptr && original->p_owned_aliased_types.empty()))
     return;
   SgTypePtrList pending{p_aliased_type};
   std::set<SgType *> visited;
@@ -1470,7 +1473,7 @@ void SgNonrealType::post_construction_initialization() {
       append(imaginary->get_base_type());
     }
   }
-  if (!copying)
+  if (original == nullptr)
     validate_aliased_type();
 }
 

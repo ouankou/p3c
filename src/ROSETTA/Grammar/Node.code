@@ -521,8 +521,11 @@ public:
   static bool isCopying() { return activeScope() != nullptr; }
   // Whether a constructor makes this node as a copy. Other copies that the node
   // refers to can be incomplete then; finalizeRootCopy checks the node.
-  template <class T> static bool isConstructorOfCopy(const T *) {
-    return dynamic_cast<const T *>(originalOfActiveCopy()) != nullptr;
+  template <class T> static const T *originalOfConstructor(const T *) {
+    return dynamic_cast<const T *>(originalOfActiveCopy());
+  }
+  template <class T> static bool isConstructorOfCopy(const T *copy) {
+    return originalOfConstructor(copy) != nullptr;
   }
   bool isCopyingOriginal(const SgNode *node) const;
   // Whether the node or one around it has a copy, or gets one right now.
