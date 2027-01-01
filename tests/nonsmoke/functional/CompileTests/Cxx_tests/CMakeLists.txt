@@ -9659,6 +9659,7 @@ foreach(_source
   rex_frontend_shared_parameter_types
   rex_frontend_shared_template_arguments
   rex_frontend_shared_typedefs
+  rex_frontend_shared_written_types
   rex_frontend_specialization_storage
   rex_frontend_template_headers
   rex_frontend_class_includes
