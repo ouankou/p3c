@@ -9654,6 +9654,7 @@ foreach(_source
   rex_frontend_macro_constructors
   rex_frontend_variable_template_initializers
   rex_frontend_macro_declaration_groups
+  rex_frontend_macro_type_names
   rex_frontend_pragma_attributes
   rex_frontend_range_for_closures
   rex_frontend_reopened_namespaces

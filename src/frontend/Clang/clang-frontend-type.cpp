@@ -1553,9 +1553,12 @@ bool ClangToSageTranslator::exactTypeLocSourceQualification(
   if (!qualifier_loc) {
     return false;
   }
-  const SourceQualification source_qualification =
+  SourceQualification source_qualification =
       sourceQualificationFromNestedNameSpecifierLoc(
           qualifier_loc, p_compiler_instance, "type-loc-source-qualification");
+  if (sourceQualificationIsSemanticMacroFragment(source_qualification))
+    source_qualification = expandedQualification(
+        qualifier_loc.getNestedNameSpecifier(), p_compiler_instance);
   tokens = source_qualification.tokens;
   global_qualification = source_qualification.global;
   return true;

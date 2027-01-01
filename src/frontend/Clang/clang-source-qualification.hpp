@@ -48,6 +48,32 @@ inline bool sourceQualificationIsSemanticMacroFragment(
          SourceQualificationSurface::semantic_macro_expansion_fragment;
 }
 
+// The names that a macro stands for if its text is not a qualifier
+inline SourceQualification
+expandedQualification(clang::NestedNameSpecifier qualifier,
+                      clang::CompilerInstance *compiler_instance) {
+  const clang::PrintingPolicy policy(compiler_instance->getLangOpts());
+  auto spelling = [&](clang::NestedNameSpecifier names) {
+    std::string text;
+    llvm::raw_string_ostream stream(text);
+    if (names)
+      names.print(stream, policy);
+    return text;
+  };
+  SourceQualification result;
+  for (; qualifier; qualifier = nestedNameSpecifierPrefix(qualifier)) {
+    if (qualifier.getKind() == clang::NestedNameSpecifier::Kind::Global) {
+      result.global = true;
+      break;
+    }
+    result.tokens.insert(
+        result.tokens.begin(),
+        spelling(qualifier).substr(
+            spelling(nestedNameSpecifierPrefix(qualifier)).size()));
+  }
+  return result;
+}
+
 inline bool sourceQualificationMatchesSemanticIdentity(
     const SourceQualification &qualification,
     clang::NestedNameSpecifier semantic_identity, bool global,
