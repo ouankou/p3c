@@ -1171,25 +1171,27 @@ endforeach()
 unset(_name)
 unset(_flags)
 
-# Members of classes that are named without an object
-foreach(_mode IN ITEMS default enable_classic temp_variable parameter_wrapper
-    structure_wrapper new_file)
-  set(_name rex_outliner_member_names_${_mode})
-  set(_flags -std=c++17)
-  if(NOT _mode STREQUAL "default")
-    string(APPEND _flags " -rose:outline:${_mode}")
-  endif()
-  add_test(
-    NAME ${_name}
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-    COMMAND ${_rth}
-      TITLE="outline rex_outliner_member_names.cpp [${_name}.passed]"
-      USE_SUBDIR=yes
-      CMD="$<TARGET_FILE:outline> ${_flags} ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_member_names.cpp -o rex_member_names && ./rex_member_names"
-      ${_exit_status}
-      ${_name}.passed
-  )
-  set_tests_properties(${_name} PROPERTIES LABELS "rex;OUTLINER;AST")
+# Members of classes that are named without an object, and types like decltype(x)
+foreach(_test IN ITEMS member_names deduced_types)
+  foreach(_mode IN ITEMS default enable_classic temp_variable parameter_wrapper
+      structure_wrapper new_file)
+    set(_name rex_outliner_${_test}_${_mode})
+    set(_flags -std=c++17)
+    if(NOT _mode STREQUAL "default")
+      string(APPEND _flags " -rose:outline:${_mode}")
+    endif()
+    add_test(
+      NAME ${_name}
+      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+      COMMAND ${_rth}
+        TITLE="outline rex_outliner_${_test}.cpp [${_name}.passed]"
+        USE_SUBDIR=yes
+        CMD="$<TARGET_FILE:outline> ${_flags} ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_${_test}.cpp -o rex_${_test} && ./rex_${_test}"
+        ${_exit_status}
+        ${_name}.passed
+    )
+    set_tests_properties(${_name} PROPERTIES LABELS "rex;OUTLINER;AST")
+  endforeach()
 endforeach()
 unset(_name)
 unset(_flags)
