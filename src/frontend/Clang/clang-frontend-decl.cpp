@@ -23509,10 +23509,51 @@ ClangToSageTranslator::TraverseMemberIdentityOwner(clang::RecordDecl *owner) {
   return TraverseOnDemand(owner);
 }
 
+// The classes with the template of an instance and with the functions and
+// variables that its arguments name
+static llvm::SmallVector<clang::CXXRecordDecl *>
+classesBehindInstance(const clang::ClassTemplateSpecializationDecl *instance) {
+  llvm::SmallVector<clang::CXXRecordDecl *> classes;
+  const auto add = [&](const clang::NamedDecl *member) {
+    if (const auto *owner =
+            llvm::dyn_cast<clang::CXXRecordDecl>(member->getDeclContext());
+        owner != nullptr && owner->hasDefinition())
+      classes.push_back(owner->getDefinition());
+  };
+  add(instance->getSpecializedTemplate());
+  const std::function<void(llvm::ArrayRef<clang::TemplateArgument>)> visit =
+      [&](llvm::ArrayRef<clang::TemplateArgument> arguments) {
+        for (const clang::TemplateArgument &argument : arguments)
+          if (argument.getKind() == clang::TemplateArgument::Declaration)
+            add(argument.getAsDecl());
+          else if (argument.getKind() == clang::TemplateArgument::Pack)
+            visit(argument.getPackAsArray());
+      };
+  visit(instance->getTemplateArgs().asArray());
+  return classes;
+}
+
 SgNode *ClangToSageTranslator::TraverseOnDemand(clang::Decl *decl) {
 
   if (decl == nullptr) {
     return nullptr;
+  }
+
+  if (auto *instance =
+          llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(decl);
+      instance != nullptr && p_decl_translation_map.count(instance) == 0 &&
+      p_decl_translation_in_progress.count(instance) == 0) {
+    // These classes get their members first, because the members can use the
+    // same instance.
+    for (clang::CXXRecordDecl *owner : classesBehindInstance(instance)) {
+      if (p_decl_translation_in_progress.count(owner) != 0 ||
+          p_decl_translation_on_demand.count(owner) != 0)
+        continue;
+      TraverseMemberIdentityOwner(owner);
+      const auto translated = p_decl_translation_map.find(instance);
+      if (translated != p_decl_translation_map.end())
+        return translated->second;
+    }
   }
 
   if (auto *tag = llvm::dyn_cast<clang::TagDecl>(decl)) {
@@ -58290,7 +58331,14 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       std::set<clang::Decl *>::node_type request;
       if (function_decl->getLexicalDeclContext() == parent_record)
         request = p_decl_translation_on_demand.extract(function_decl);
-      SgNode *translated_parent = TraverseOnDemand(owner_to_translate);
+      SgNode *translated_parent = nullptr;
+      {
+        // The method needs the members of its class, also if the request comes
+        // from the template arguments of a class that is only named so far.
+        llvm::SaveAndRestore<unsigned> population_root(
+            p_defer_on_demand_cxx_record_population_depth, 0);
+        translated_parent = TraverseOnDemand(owner_to_translate);
+      }
       if (request)
         p_decl_translation_on_demand.insert(std::move(request));
       auto exact_parent = p_decl_translation_map.find(parent_record);
