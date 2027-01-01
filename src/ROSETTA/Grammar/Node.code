@@ -1173,6 +1173,25 @@ static SgTypeTable *get_globalTypeTable();
 static void set_globalTypeTable(SgTypeTable *globalTypeTable);
 
 public:
+/*! While such an object exists, several threads may read the AST.  Creating or
+    deleting a node and storing a computed name or type stop the program then,
+    whichever thread does it.  Only the thread that starts and joins the others
+    makes and destroys the object. */
+class ReadOnlyScope {
+public:
+  ReadOnlyScope();
+  ~ReadOnlyScope();
+  ReadOnlyScope(const ReadOnlyScope &) = delete;
+  ReadOnlyScope &operator=(const ReadOnlyScope &) = delete;
+};
+
+//! Stops the program if threads may read what `change` describes.
+static void requireWritableAst(const char *change);
+
+private:
+static unsigned p_read_only_scopes;
+
+public:
 struct PoolEntry {
   unsigned char *base;
   size_t size;
@@ -1294,6 +1313,25 @@ SOURCE_START
 SgFunctionTypeTable *SgNode::p_globalFunctionTypeTable = nullptr;
 
 SgTypeTable *SgNode::p_globalTypeTable = nullptr;
+
+unsigned SgNode::p_read_only_scopes = 0;
+
+SgNode::ReadOnlyScope::ReadOnlyScope() { ++p_read_only_scopes; }
+
+SgNode::ReadOnlyScope::~ReadOnlyScope() {
+  ROSE_ASSERT(p_read_only_scopes > 0);
+  --p_read_only_scopes;
+}
+
+void SgNode::requireWritableAst(const char *change) {
+  if (p_read_only_scopes == 0)
+    return;
+  fprintf(stderr,
+          "REX_AST_INVARIANT[read-only-ast]: %s while threads may read the "
+          "AST\n",
+          change);
+  ROSE_ABORT();
+}
 
 SgUnorderedMapNodeToString SgNode::p_globalMangledNameMap;
 std::map<std::string, uint64_t> SgNode::p_shortMangledNameCache;
