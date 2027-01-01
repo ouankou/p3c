@@ -222,6 +222,17 @@ clang::TagDecl *definingTagFromTypeLoc(clang::TypeLoc type_loc) {
   return definition;
 }
 
+// Whether a constructor call is only a part of what the source writes: in
+// `own object(3)`, `member(3)` and `new own(3)` its text begins with the name
+// or type in front of the arguments.
+bool isInitializerOfName(const clang::Expr &expression) {
+  const auto *call = llvm::dyn_cast<clang::CXXConstructExpr>(&expression);
+  if (call == nullptr || llvm::isa<clang::CXXTemporaryObjectExpr>(call))
+    return false;
+  const clang::SourceRange arguments = call->getParenOrBraceRange();
+  return arguments.isValid() && arguments.getBegin() != call->getBeginLoc();
+}
+
 clang::SourceRange expressionSourceRange(const clang::Expr &expression,
                                          clang::ASTContext &context) {
   const auto *allocation = llvm::dyn_cast<clang::CXXNewExpr>(&expression);
@@ -6706,6 +6717,8 @@ SgExpression *ClangToSageTranslator::wrapMacroExpansionExpression(
     // the sole owner of any enclosing macro invocation surface.
     return expanded_expression;
   }
+  if (isInitializerOfName(*clang_expression))
+    return expanded_expression;
   clang::SourceRange source_range = expressionSourceRange(
       *clang_expression, p_compiler_instance->getASTContext());
   if (!source_range.isValid()) {
@@ -6791,7 +6804,7 @@ SgExpression *ClangToSageTranslator::wrapMacroExpansionExpression(
     const auto invocation = sm.getExpansionRange(boundary);
     for (const clang::Stmt *child : clang_expression->children()) {
       const auto *expression = llvm::dyn_cast_or_null<clang::Expr>(child);
-      if (expression == nullptr)
+      if (expression == nullptr || isInitializerOfName(*expression))
         continue;
       const auto range = expressionSourceRange(
           *expression, p_compiler_instance->getASTContext());
