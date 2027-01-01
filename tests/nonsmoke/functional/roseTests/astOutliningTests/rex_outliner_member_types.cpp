@@ -55,10 +55,28 @@ static int move(Point point) {
   }
   return result;
 }
+
+// The keywords in front of the names
+enum Color { red, green };
+static int keywords(int number) {
+  int result = 0;
+#pragma rose_outline
+  {
+    struct Point point = {number};
+    struct Point points[count] = {{1}, {2}}, *pointer = &point;
+    enum Color color = green;
+    for (struct Point &each : points)
+      result += each.x;
+    result += pointer->x + color + static_cast<int>(sizeof(struct Point));
+  }
+  return result;
+}
 } // namespace shapes
 
 int main() {
   shapes::Point point = {7};
-  return in_template() && Table().sum(4) == 24 && shapes::move(point) == 27 ? 0
-                                                                            : 1;
+  return in_template() && Table().sum(4) == 24 && shapes::move(point) == 27 &&
+                 shapes::keywords(5) == 13
+             ? 0
+             : 1;
 }

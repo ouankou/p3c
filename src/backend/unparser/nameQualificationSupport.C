@@ -18049,11 +18049,9 @@ void NameQualificationTraversal::setNameQualificationOnType(
   ASSERT_not_null(declaration);
 
   SgScopeStatement *scope = traverseNonrealDeclForCorrectScope(declaration);
-  const bool preservedTypeElaboration =
-      initializedName->get_type_elaboration_required_for_type();
   const bool preserveWrittenTypeSpelling =
-      initializedName->get_source_type_qualification_present() ||
-      preservedTypeElaboration;
+      initializedName->get_source_type_qualification_present();
+
   const bool typeOwnsIntrinsicNonrealQualification =
       si::typeCarriesIntrinsicNonrealQualification(qualificationType);
   string qualifier = setNameQualificationSupport(
@@ -18194,7 +18192,7 @@ void NameQualificationTraversal::setNameQualificationOnType(
     qualifier.clear();
     outputNameQualificationLength = 0;
     outputGlobalQualification = false;
-    outputTypeEvaluation = preservedTypeElaboration;
+    outputTypeEvaluation = false;
     apply_source_qualification_payload(
         initializedName, "initialized-name-source-type",
         initializedName->get_source_type_qualification_present(),
@@ -18202,7 +18200,7 @@ void NameQualificationTraversal::setNameQualificationOnType(
         initializedName->get_source_type_qualification_tokens(), qualifier,
         outputNameQualificationLength, outputGlobalQualification,
         outputTypeEvaluation);
-    outputTypeEvaluation = outputTypeEvaluation || preservedTypeElaboration;
+
   } else if (typeOwnsIntrinsicNonrealQualification) {
     // The typed nonreal chain already owns the semantic path to its terminal.
     // A contextual qualifier derived from the terminal declaration would
@@ -18226,8 +18224,12 @@ void NameQualificationTraversal::setNameQualificationOnType(
 
   // The name-qualification pass normally computes no additional elaborated
   // type requirement on its own, but it may need to preserve frontend-written
-  // elaboration that was already attached to the declaration.
+  // elaboration that was already attached to the declaration.  A keyword says
+  // nothing about the qualifier.
   ROSE_ASSERT(outputTypeEvaluation == false || preserveWrittenTypeSpelling);
+  if (initializedName->get_type_elaboration_required_for_type())
+    outputTypeEvaluation = true;
+
 
   auto [type_entry, type_inserted] =
       qualifiedNameMapForTypes.emplace(initializedName, qualifier);
