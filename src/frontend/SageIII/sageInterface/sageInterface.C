@@ -13068,7 +13068,8 @@ void SageInterface::removeJumpsToNextStatement(SgNode *top) {
               SgLabelStatement *ls = isSgLabelStatement(*inext);
               if (gs->get_label() == ls) {
                 changes = true;
-                bb->get_statements().erase(i);
+                removeStatement(gs, true);
+                deleteAST(gs, DeleteAstMode::kRequireIsolated);
                 break;
               }
             }
@@ -13152,7 +13153,11 @@ void SageInterface::removeUnusedLabels(SgNode *top) {
     SgStatement *statement = label->get_statement();
     label->set_statement(nullptr);
     statement->set_parent(nullptr);
-    replaceStatement(label, statement, true);
+    replaceStatement(label, statement);
+    // What stands in front of the label comes first.
+    movePreprocessingInfo(label, statement, PreprocessingInfo::before,
+                          PreprocessingInfo::before, true);
+    movePreprocessingInfo(label, statement);
   }
 }
 #endif
@@ -22133,7 +22138,7 @@ void SageInterface::replaceSubexpressionWithStatement(SgExpression *from,
                     : nullptr);
         ROSE_ABORT();
       }
-      SageInterface::replaceStatement(stmt, generated);
+      SageInterface::replaceStatement(stmt, generated, true);
       to->finalizeGeneratedStatement(generated);
       SageInterface::deepDelete(stmt);
       return;
@@ -22178,7 +22183,7 @@ void SageInterface::replaceSubexpressionWithStatement(SgExpression *from,
                       : nullptr);
           ROSE_ABORT();
         }
-        SageInterface::replaceStatement(stmt, generated);
+        SageInterface::replaceStatement(stmt, generated, true);
         to->finalizeGeneratedStatement(generated);
         SageInterface::deepDelete(stmt);
         return;
