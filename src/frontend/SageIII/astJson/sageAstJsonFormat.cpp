@@ -53,7 +53,7 @@ void appendCanonicalJson(std::ostream &out, const JsonValue &value) {
     out << value.text;
     return;
   case JsonValue::Kind::String:
-    out << jsonString(value.text);
+    writeJsonString(out, value.text);
     return;
   case JsonValue::Kind::Array:
     out << '[';
@@ -73,7 +73,8 @@ void appendCanonicalJson(std::ostream &out, const JsonValue &value) {
         if (!first) {
           out << ',';
         }
-        out << jsonString(entry.first) << ':';
+        writeJsonString(out, entry.first);
+        out << ':';
         appendCanonicalJson(out, entry.second);
         first = false;
       }
@@ -606,6 +607,11 @@ void DeclarationFields::initialize(SgDeclarationStatement *declaration) {
   declaration->set_unparse_template_ast(unparse_template_ast);
 }
 
+// A character of a JSON string that stands for itself
+bool isPlainCharacter(char c) {
+  return static_cast<unsigned char>(c) >= 0x20 && c != '"' && c != '\\';
+}
+
 class JsonParser {
 public:
   explicit JsonParser(const std::string &input) : input_(input) {}
@@ -630,10 +636,7 @@ private:
   }
 
   void skipWhitespace() {
-    while (pos_ < input_.size() &&
-           std::isspace(static_cast<unsigned char>(input_[pos_]))) {
-      ++pos_;
-    }
+    pos_ = std::min(input_.find_first_not_of(" \n\r\t", pos_), input_.size());
   }
 
   bool consume(char expected) {
@@ -793,16 +796,18 @@ private:
     require('"');
     std::string result;
     while (pos_ < input_.size()) {
-      char c = input_[pos_++];
+      const size_t begin = pos_;
+      while (pos_ < input_.size() && isPlainCharacter(input_[pos_]))
+        ++pos_;
+      result.append(input_, begin, pos_ - begin);
+      if (pos_ == input_.size())
+        break;
+      const char c = input_[pos_++];
       if (c == '"') {
         return result;
       }
-      if (c != '\\') {
-        if (static_cast<unsigned char>(c) < 0x20)
-          fail("unescaped control character");
-        result += c;
-        continue;
-      }
+      if (c != '\\')
+        fail("unescaped control character");
       if (pos_ >= input_.size()) {
         fail("unterminated escape sequence");
       }
@@ -985,47 +990,65 @@ std::string trim(const std::string &input) {
   return input.substr(begin, end - begin);
 }
 
+// Write `input` as a JSON string with a function that appends characters.
+template <class Append>
+void appendJsonString(const std::string &input, Append append) {
+  append("\"", 1);
+  for (size_t position = 0; position < input.size();) {
+    const size_t begin = position;
+    while (position < input.size() && isPlainCharacter(input[position]))
+      ++position;
+    append(input.data() + begin, position - begin);
+    if (position == input.size())
+      break;
+    const unsigned char c = input[position++];
+    switch (c) {
+    case '"':
+      append("\\\"", 2);
+      break;
+    case '\\':
+      append("\\\\", 2);
+      break;
+    case '\b':
+      append("\\b", 2);
+      break;
+    case '\f':
+      append("\\f", 2);
+      break;
+    case '\n':
+      append("\\n", 2);
+      break;
+    case '\r':
+      append("\\r", 2);
+      break;
+    case '\t':
+      append("\\t", 2);
+      break;
+    default: {
+      const char *digits = "0123456789abcdef";
+      const char escaped[] = {'\\',           'u', '0', '0', digits[c >> 4],
+                              digits[c & 0xf]};
+      append(escaped, sizeof(escaped));
+      break;
+    }
+    }
+  }
+  append("\"", 1);
+}
+
 std::string jsonString(const std::string &input) {
   std::string out;
   out.reserve(input.size() + 2);
-  out += '"';
-  for (unsigned char c : input) {
-    switch (c) {
-    case '"':
-      out += "\\\"";
-      break;
-    case '\\':
-      out += "\\\\";
-      break;
-    case '\b':
-      out += "\\b";
-      break;
-    case '\f':
-      out += "\\f";
-      break;
-    case '\n':
-      out += "\\n";
-      break;
-    case '\r':
-      out += "\\r";
-      break;
-    case '\t':
-      out += "\\t";
-      break;
-    default:
-      if (c < 0x20) {
-        const char *digits = "0123456789abcdef";
-        out += "\\u00";
-        out += digits[(c >> 4) & 0xf];
-        out += digits[c & 0xf];
-      } else {
-        out += static_cast<char>(c);
-      }
-      break;
-    }
-  }
-  out += '"';
+  appendJsonString(input, [&out](const char *text, size_t length) {
+    out.append(text, length);
+  });
   return out;
+}
+
+void writeJsonString(std::ostream &out, const std::string &input) {
+  appendJsonString(input, [&out](const char *text, size_t length) {
+    out.write(text, length);
+  });
 }
 
 void indent(std::ostream &out, int level) {
@@ -1037,7 +1060,9 @@ void indent(std::ostream &out, int level) {
 void writeStringField(std::ostream &out, int level, const char *name,
                       const std::string &value, bool comma) {
   indent(out, level);
-  out << jsonString(name) << ": " << jsonString(value);
+  writeJsonString(out, name);
+  out << ": ";
+  writeJsonString(out, value);
   if (comma) {
     out << ',';
   }
@@ -1047,7 +1072,8 @@ void writeStringField(std::ostream &out, int level, const char *name,
 void writeIntegerField(std::ostream &out, int level, const char *name,
                        int64_t value, bool comma) {
   indent(out, level);
-  out << jsonString(name) << ": " << value;
+  writeJsonString(out, name);
+  out << ": " << value;
   if (comma) {
     out << ',';
   }
@@ -1057,7 +1083,8 @@ void writeIntegerField(std::ostream &out, int level, const char *name,
 void writeBoolField(std::ostream &out, int level, const char *name, bool value,
                     bool comma) {
   indent(out, level);
-  out << jsonString(name) << ": " << (value ? "true" : "false");
+  writeJsonString(out, name);
+  out << ": " << (value ? "true" : "false");
   if (comma) {
     out << ',';
   }

@@ -1728,6 +1728,7 @@ std::string trim(const std::string &input);
 JsonValue parseJson(const std::string &json);
 uint64_t exactJsonValueHash(const JsonValue &value);
 std::string jsonString(const std::string &input);
+void writeJsonString(std::ostream &out, const std::string &input);
 void appendCanonicalJson(std::ostream &out, const JsonValue &value);
 void indent(std::ostream &out, int level);
 void writeStringField(std::ostream &out, int level, const char *name,
