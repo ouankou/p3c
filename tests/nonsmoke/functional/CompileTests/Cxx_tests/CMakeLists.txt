@@ -9633,6 +9633,7 @@ foreach(_source
   rex_frontend_member_pointer_parentheses
   rex_frontend_late_member_types
   rex_frontend_member_friends
+  rex_frontend_member_variable_templates
   rex_frontend_lambda_default_arguments
   rex_frontend_lambda_namespaces
   rex_frontend_linkage_block_scopes
