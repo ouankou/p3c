@@ -221,6 +221,8 @@ foreach(_mode ast tokens)
   add_rex_planned_headers_test(
     rex_header_places project/rex_header_places.cpp ${_mode}
     search/first search/second)
+  add_rex_planned_headers_test(
+    rex_specializations rex_specializations.cpp ${_mode})
 endforeach()
 
 # The output includes the written headers, although it stands next to the

@@ -1337,8 +1337,9 @@ std::string getAssociatedFileNameForOutput(SgLocatedNode *node) {
 
   // An implicit node, such as the member access in the call of a function
   // object, has no text.  A change to it changes the construct that implies it.
+  // (Template arguments have owners with a position, but none themselves.)
   while (SageInterface::hasSemanticOnlyFrontendSourcePosition(node)) {
-    node = isSgLocatedNode(node->get_parent());
+    node = SageInterface::getEnclosingNode<SgLocatedNode>(node);
     ASSERT_not_null(node);
   }
 
