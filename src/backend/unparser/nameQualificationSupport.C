@@ -5134,6 +5134,17 @@ SgSymbol *lookup_symbol_across_emission_scope_frontier(
       template_arguments, visible_alias_causal_nodes);
 }
 
+// The scope of the types that a statement writes, if the caller is in
+// `current`. The scope of a function is its class or namespace.  But its return
+// type stands around the function, which can be defined outside of this scope.
+SgScopeStatement *scopeOfWrittenTypes(SgStatement *statement,
+                                      SgScopeStatement *current) {
+  if (statement == nullptr || isSgFunctionDeclaration(statement) != nullptr)
+    return current;
+  SgScopeStatement *scope = SageInterface::getScope(statement);
+  return scope != nullptr ? scope : current;
+}
+
 // Whether a declaration comes behind the statement that uses its name
 bool isDeclaredBehind(SgNode *declaration, SgStatement *use) {
   std::map<SgNode *, SgNode *> children;
@@ -6062,6 +6073,18 @@ void NameQualificationTraversal::setNodeSuccessors(
   }
 }
 
+// The statement that writes a reference.  All uses of an instance share the
+// arguments of the template, so the statement around a reference in them isn't
+// always the one.
+SgStatement *
+NameQualificationTraversal::referenceUseSite(SgExpression *reference,
+                                             SgStatement *inherited) const {
+  if (explictlySpecifiedCurrentStatement == nullptr &&
+      SageInterface::getEnclosingStatement(reference) == nullptr)
+    return inherited;
+  return qualificationUseSite(reference);
+}
+
 SgStatement *NameQualificationTraversal::qualificationUseSite(
     SgNode *node, SgStatement *explicitUseSite) const {
   ASSERT_not_null(node);
@@ -6538,11 +6561,8 @@ void NameQualificationTraversal::evaluateTemplateInstantiationDeclaration(
   ASSERT_not_null(currentScope);
   ASSERT_not_null(positionStatement);
 
-  SgScopeStatement *qualificationScope = currentScope;
-  if (SgScopeStatement *positionScope =
-          SageInterface::getScope(positionStatement)) {
-    qualificationScope = positionScope;
-  }
+  SgScopeStatement *qualificationScope =
+      scopeOfWrittenTypes(positionStatement, currentScope);
 
   TemplateDeclarationEvaluationKey evaluationKey = {
       declaration, qualificationScope, positionStatement};
@@ -8970,19 +8990,17 @@ void NameQualificationTraversal::
     }
   }
 
-  SgScopeStatement *effectiveScope = currentScope;
+  SgScopeStatement *effectiveScope =
+      scopeOfWrittenTypes(positionStatement, currentScope);
   bool preserve_unnamed_namespace_scope = false;
   if (positionStatement != nullptr) {
-    if (SgScopeStatement *positionScope =
-            SageInterface::getScope(positionStatement)) {
-      effectiveScope = positionScope;
-      if (SgNamespaceDefinitionStatement *position_ns =
-              isSgNamespaceDefinitionStatement(positionScope)) {
-        if (SgNamespaceDeclarationStatement *position_ns_decl =
-                position_ns->get_namespaceDeclaration()) {
-          preserve_unnamed_namespace_scope =
-              position_ns_decl->get_isUnnamedNamespace();
-        }
+    if (SgNamespaceDefinitionStatement *position_ns =
+            isSgNamespaceDefinitionStatement(
+                SageInterface::getScope(positionStatement))) {
+      if (SgNamespaceDeclarationStatement *position_ns_decl =
+              position_ns->get_namespaceDeclaration()) {
+        preserve_unnamed_namespace_scope =
+            position_ns_decl->get_isUnnamedNamespace();
       }
     }
   }
@@ -14785,11 +14803,7 @@ NameQualificationTraversal::evaluateInheritedAttribute(
       setNameQualification(functionRefExp, functionDeclaration,
                            writtenQualifierLength);
     } else {
-      SgStatement *currentStatement =
-          SageInterface::getEnclosingStatement(functionRefExp);
-      if (currentStatement == NULL) {
-        currentStatement = explictlySpecifiedCurrentStatement;
-      }
+      SgStatement *currentStatement = referenceUseSite(functionRefExp);
       ASSERT_not_null(currentStatement);
 
       {
@@ -14843,6 +14857,8 @@ NameQualificationTraversal::evaluateInheritedAttribute(
               ROSE_ABORT();
             }
             structuralScope = owner;
+          } else if (SgGlobal *global = isSgGlobal(currentStatement)) {
+            structuralScope = global;
           } else {
             fprintf(stderr,
                     "REX_UNPARSE_INVARIANT[function-reference-owner]: "
@@ -15002,13 +15018,7 @@ NameQualificationTraversal::evaluateInheritedAttribute(
             isSgTemplateInstantiationFunctionDecl(
                 functionRefExp->getAssociatedFunctionDeclaration());
     if (templateInstantiationFunctionDeclaration != NULL) {
-      // DQ (12/18/2016): When this is a function call in an array type index
-      // expression we can't identify an associated statement.
-      SgStatement *currentStatement =
-          SageInterface::getEnclosingStatement(functionRefExp);
-      if (currentStatement == NULL) {
-        currentStatement = explictlySpecifiedCurrentStatement;
-      }
+      SgStatement *currentStatement = referenceUseSite(functionRefExp);
       ASSERT_not_null(currentStatement);
       SgScopeStatement *currentScope = currentStatement->get_scope();
       ASSERT_not_null(currentScope);
@@ -15040,14 +15050,8 @@ NameQualificationTraversal::evaluateInheritedAttribute(
       ROSE_ABORT();
     }
 
-    SgStatement *currentStatement =
-        SageInterface::getEnclosingStatement(templateFunctionRefExp);
-    if (currentStatement == nullptr) {
-      currentStatement = explictlySpecifiedCurrentStatement;
-    }
-    if (currentStatement == nullptr) {
-      currentStatement = inheritedAttribute.get_currentStatement();
-    }
+    SgStatement *currentStatement = referenceUseSite(
+        templateFunctionRefExp, inheritedAttribute.get_currentStatement());
     SgScopeStatement *currentScope = inheritedAttribute.get_currentScope();
     if (currentScope == nullptr && currentStatement != nullptr) {
       currentScope = currentStatement->get_scope();
@@ -15217,10 +15221,7 @@ NameQualificationTraversal::evaluateInheritedAttribute(
         if (classChain.empty() == false) {
           ASSERT_not_null(memberFunctionDeclaration);
           SgStatement *currentStatement =
-              SageInterface::getEnclosingStatement(memberFunctionRefExp);
-          if (currentStatement == NULL) {
-            currentStatement = explictlySpecifiedCurrentStatement;
-          }
+              referenceUseSite(memberFunctionRefExp);
           ASSERT_not_null(currentStatement);
           SgScopeStatement *currentScope =
               inheritedAttribute.get_currentScope();
@@ -15253,14 +15254,8 @@ NameQualificationTraversal::evaluateInheritedAttribute(
             ROSE_ABORT();
           }
 
-          SgStatement *currentStatement =
-              SageInterface::getEnclosingStatement(memberFunctionRefExp);
-          if (currentStatement == NULL) {
-            currentStatement = explictlySpecifiedCurrentStatement;
-          }
-          if (currentStatement == NULL) {
-            currentStatement = inheritedAttribute.get_currentStatement();
-          }
+          SgStatement *currentStatement = referenceUseSite(
+              memberFunctionRefExp, inheritedAttribute.get_currentStatement());
           if (currentStatement == NULL) {
             fprintf(stderr,
                     "REX_UNPARSE_INVARIANT[member-function-reference-"
@@ -15308,22 +15303,15 @@ NameQualificationTraversal::evaluateInheritedAttribute(
         // location of the statement containing the memberFunctionRefExp.  But I
         // can't build a counter example that fails.
 
-        SgStatement *currentStatement =
-            SageInterface::getEnclosingStatement(memberFunctionRefExp);
-
+        SgStatement *currentStatement = referenceUseSite(memberFunctionRefExp);
         if (currentStatement == NULL) {
-          if (explictlySpecifiedCurrentStatement != NULL) {
-            currentStatement = explictlySpecifiedCurrentStatement;
-          } else {
-            MLOG_ERROR_C(
-                MLOG_UNPARSER,
-                "REX_AST_INVARIANT[member-function-reference-context]: "
-                "detached member-function reference has no explicit emission "
-                "statement\n");
-            ROSE_ABORT();
-          }
+          MLOG_ERROR_C(
+              MLOG_UNPARSER,
+              "REX_AST_INVARIANT[member-function-reference-context]: "
+              "detached member-function reference has no explicit emission "
+              "statement\n");
+          ROSE_ABORT();
         }
-        ASSERT_not_null(currentStatement);
 
         SgScopeStatement *currentScope = currentStatement->get_scope();
         ASSERT_not_null(currentScope);
@@ -15377,12 +15365,7 @@ NameQualificationTraversal::evaluateInheritedAttribute(
       // lists to have similar handling, such as to
       // SgTemplateInstantiationFunctionDecl IR nodes.  This is required to
       // support test codes such as test2013_188.C.
-      SgStatement *currentStatement =
-          SageInterface::getEnclosingStatement(memberFunctionRefExp);
-      if (currentStatement == NULL) {
-        currentStatement = explictlySpecifiedCurrentStatement;
-      }
-
+      SgStatement *currentStatement = referenceUseSite(memberFunctionRefExp);
       if (currentStatement == NULL) {
         fprintf(stderr,
                 "REX_UNPARSER_INVARIANT[member-function-reference-context]: "
@@ -15755,12 +15738,6 @@ NameQualificationTraversal::evaluateInheritedAttribute(
         varRefExp, exactExplicitQualifier, exactExplicitQualifierLength,
         exactExplicitGlobal);
     if (hasExactNameQualification) {
-      const auto inserted =
-          qualifiedNameMapForNames.emplace(varRefExp, exactExplicitQualifier);
-      if (!inserted.second) {
-        require_consistent_qualification("names", varRefExp, *inserted.first,
-                                         exactExplicitQualifier);
-      }
       recordNameQualification(varRefExp, exactExplicitQualifier,
                               exactExplicitQualifierLength, exactExplicitGlobal,
                               false);
@@ -15839,11 +15816,6 @@ NameQualificationTraversal::evaluateInheritedAttribute(
                 "emission statement\n",
                 static_cast<void *>(varRefExp));
         ROSE_ABORT();
-      }
-      const auto inserted = qualifiedNameMapForNames.emplace(varRefExp, "");
-      if (!inserted.second) {
-        require_consistent_qualification("names", varRefExp, *inserted.first,
-                                         "");
       }
       recordNameQualification(varRefExp, "", 0, false, false, currentStatement);
       hasExactNameQualification = true;
@@ -15999,13 +15971,6 @@ NameQualificationTraversal::evaluateInheritedAttribute(
               amountOfNameQualificationRequired, outputNameQualificationLength,
               outputGlobalQualification, outputTypeElaboration);
 
-          const std::string *existing =
-              qualifiedNameMapForNames.find(varRefExp);
-          if (existing == nullptr) {
-            qualifiedNameMapForNames.emplace(varRefExp, qualifier);
-          } else {
-            ROSE_ASSERT(*existing == qualifier);
-          }
           recordNameQualification(varRefExp, qualifier,
                                   outputNameQualificationLength,
                                   outputGlobalQualification,
@@ -17215,23 +17180,11 @@ void NameQualificationTraversal::setNameQualification(
     // There should be no type evaluation required for a variable reference, as
     // I recall.
     ROSE_ASSERT(outputTypeEvaluation == false);
-
-    if (qualifiedNameMapForNames.find(varRefExp) == nullptr) {
-      qualifiedNameMapForNames.emplace(varRefExp, qualifier);
-    } else {
-      // DQ (6/20/2011): We see this case in test2011_87.C.
-      // If it already existes then overwrite the existing information.
-      const std::string *i = qualifiedNameMapForNames.find(varRefExp);
-      ROSE_ASSERT(i != nullptr);
-
-      require_consistent_qualification("names", varRefExp, *i, qualifier);
-    }
   } else {
     qualifier.clear();
     outputGlobalQualification = false;
     outputNameQualificationLength = 0;
     outputTypeEvaluation = false;
-    qualifiedNameMapForNames.erase(varRefExp);
   }
   recordNameQualification(varRefExp, qualifier, outputNameQualificationLength,
                           outputGlobalQualification, outputTypeEvaluation);
@@ -17364,16 +17317,6 @@ void NameQualificationTraversal::setFunctionReferenceNameQualification(
     }
   }
 
-  if (qualifiedNameMapForNames.find(functionRefExp) == nullptr) {
-    qualifiedNameMapForNames.emplace(functionRefExp, qualifier);
-
-  } else {
-    // If it already existes then overwrite the existing information.
-    const std::string *i = qualifiedNameMapForNames.find(functionRefExp);
-    ROSE_ASSERT(i != nullptr);
-
-    require_consistent_qualification("names", functionRefExp, *i, qualifier);
-  }
   recordNameQualification(functionRefExp, qualifier,
                           outputNameQualificationLength,
                           outputGlobalQualification, outputTypeEvaluation);
@@ -17409,15 +17352,6 @@ void NameQualificationTraversal::setNameQualification(
   }
   ROSE_ASSERT(outputTypeEvaluation == false);
 
-  if (qualifiedNameMapForNames.find(functionRefExp) == nullptr) {
-    qualifiedNameMapForNames.emplace(functionRefExp, qualifier);
-  } else {
-    // If it already existes then overwrite the existing information.
-    const std::string *i = qualifiedNameMapForNames.find(functionRefExp);
-    ROSE_ASSERT(i != nullptr);
-
-    require_consistent_qualification("names", functionRefExp, *i, qualifier);
-  }
   recordNameQualification(functionRefExp, qualifier,
                           outputNameQualificationLength,
                           outputGlobalQualification, outputTypeEvaluation);
@@ -17447,17 +17381,6 @@ void NameQualificationTraversal::setNameQualification(
 
   ROSE_ASSERT(outputTypeEvaluation == false);
 
-  if (qualifiedNameMapForNames.find(pseudoDestructorRefExp) == nullptr) {
-    qualifiedNameMapForNames.emplace(pseudoDestructorRefExp, qualifier);
-  } else {
-    // If it already existes then overwrite the existing information.
-    const std::string *i =
-        qualifiedNameMapForNames.find(pseudoDestructorRefExp);
-    ROSE_ASSERT(i != nullptr);
-
-    require_consistent_qualification("names", pseudoDestructorRefExp, *i,
-                                     qualifier);
-  }
   recordNameQualification(pseudoDestructorRefExp, qualifier,
                           outputNameQualificationLength,
                           outputGlobalQualification, outputTypeEvaluation);

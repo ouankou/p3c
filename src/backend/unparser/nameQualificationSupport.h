@@ -240,6 +240,8 @@ private:
   SgStatement *
   qualificationUseSite(SgNode *node,
                        SgStatement *explicitUseSite = nullptr) const;
+  SgStatement *referenceUseSite(SgExpression *reference,
+                                SgStatement *inherited = nullptr) const;
   void recordNameQualification(SgNode *node, const std::string &qualifier,
                                int length, bool global, bool typeElaboration,
                                SgStatement *explicitUseSite = nullptr);
