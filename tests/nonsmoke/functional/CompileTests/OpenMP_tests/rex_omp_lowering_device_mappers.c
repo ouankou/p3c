@@ -53,4 +53,7 @@ int main(void) {
 #pragma omp target
   c[3].v[3] = 11;
   printf("%g\n", b[3].v[3]);
+  for (int j = 0; j < 4; j++)
+    free(b[j].v);
+  free(a.v);
 }

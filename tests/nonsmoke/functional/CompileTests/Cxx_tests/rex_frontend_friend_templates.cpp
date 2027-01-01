@@ -111,7 +111,12 @@ template <typename T> struct holder {
   int value() const;
 };
 struct shared {
-  static int start() { return holder<int>(3).value(); }
+  static int start() {
+    holder<int> three(3);
+    const int value = three.value();
+    delete three.p;
+    return value;
+  }
 };
 class tag {
   template <typename T> friend class inplace;

@@ -94,13 +94,14 @@ struct table {
 };
 
 void functions() {
-  int k = 4, s = 0;
+  int k = 4;
+  unsigned s = 0;
   table t;
   t.fill();
   add(t.values, 20, k);
   for (int i = 0; i < 20; i++)
     s = s * 3 + t.values[i];
-  std::printf("functions %d\n", s);
+  std::printf("functions %u\n", s);
 }
 
 void members() {

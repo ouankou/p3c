@@ -68,7 +68,9 @@ struct plain {
            sizeof(h(red, list()));
   }
   int expressions(int n) {
-    return static_cast<index>(n) + index(3) + (index)4L + *new index(3) +
+    index *made = new index(3), three = *made;
+    delete made;
+    return static_cast<index>(n) + index(3) + (index)4L + three +
            list{{5, 6}}.v[green] + int(sizeof(list));
   }
   int classes() {
