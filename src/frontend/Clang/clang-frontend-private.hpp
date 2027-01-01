@@ -2798,10 +2798,11 @@ protected:
       p_pending_implicit_class_template_specializations;
   std::set<clang::ClassTemplateSpecializationDecl *>
       p_pending_implicit_class_template_specializations_set;
-  // Implicit specializations of variable templates that the walk of a
-  // namespace has passed
+  // Implicit specializations of variable templates that the walk of a class or
+  // a namespace has passed
   std::vector<clang::VarTemplateSpecializationDecl *>
       p_pending_implicit_variable_template_specializations;
+  bool postponeImplicitVariableSpecialization(clang::Decl *declaration);
   clang::CompilerInstance *const p_compiler_instance;
   SagePreprocessorRecord *p_sage_preprocessor_recorder;
   SgSourceFile *p_sage_source_file; // Parent file for connecting global scope

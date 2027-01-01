@@ -5927,6 +5927,14 @@ preferredDeclSourceRange(clang::Decl *decl, SgNode *node,
   return clang::SourceRange(range.getBegin(), projected_end);
 }
 
+static bool isImplicitVariableSpecialization(const clang::Decl *declaration) {
+  const auto *specialization =
+      llvm::dyn_cast<clang::VarTemplateSpecializationDecl>(declaration);
+  return specialization != nullptr &&
+         !clang::isTemplateExplicitInstantiationOrSpecialization(
+             specialization->getTemplateSpecializationKind());
+}
+
 // The members that a record's source declares, in order.  In C, Clang moves a
 // tag that such a member declares into the function whose parameter's type
 // defines the record.
@@ -21246,6 +21254,9 @@ void ClangToSageTranslator::populateClassDefinition(
       continue;
     }
 
+    if (postponeImplicitVariableSpecialization(inner_decl))
+      continue;
+
     auto eager_group =
         eagerly_constructed_source_group_by_member.find(inner_decl);
     if (eager_group != eagerly_constructed_source_group_by_member.end()) {
@@ -23841,16 +23852,18 @@ SgNode *ClangToSageTranslator::TraverseOnDemand(clang::Decl *decl) {
 
       // Complete owner population is the sole producer for static data
       // members. A shell plus one requested member is a lookup-order-dependent
-      // AST and cannot be published as a class definition.
-      if (exact_variable == p_decl_translation_map.end() ||
-          exact_variable->second == nullptr) {
+      // AST and cannot be published as a class definition.  The class postpones
+      // only implicit specializations.
+      if (exact_variable != p_decl_translation_map.end() &&
+          exact_variable->second != nullptr)
+        return exact_variable->second;
+      if (!isImplicitVariableSpecialization(variable_decl)) {
         std::cerr << "REX_FRONTEND_INVARIANT[static-member-owner-population]: "
                   << "variable '" << variable_decl->getQualifiedNameAsString()
                   << "' was not published by its complete owning class"
                   << std::endl;
         ROSE_ABORT();
       }
-      return exact_variable->second;
     }
   }
 
@@ -29280,6 +29293,18 @@ ClangToSageTranslator::requireExactVariableDeclaratorSurface(
   return surface;
 }
 
+// Clang lists an implicit specialization of a variable template in the class or
+// the namespace part of its template, ahead of declarations that its arguments
+// and its initializer name.  Nothing of it is written there.
+bool ClangToSageTranslator::postponeImplicitVariableSpecialization(
+    clang::Decl *declaration) {
+  if (!isImplicitVariableSpecialization(declaration))
+    return false;
+  p_pending_implicit_variable_template_specializations.push_back(
+      llvm::cast<clang::VarTemplateSpecializationDecl>(declaration));
+  return true;
+}
+
 bool ClangToSageTranslator::TraverseForDeclContext(
     clang::DeclContext *decl_context) {
 
@@ -29514,19 +29539,9 @@ bool ClangToSageTranslator::TraverseForDeclContext(
       }
     }
 
-    // Clang lists an implicit specialization in the namespace part of its
-    // template, ahead of declarations that its arguments and its initializer
-    // name.  Nothing of it is written there.
-    if (auto *specialization =
-            llvm::dyn_cast<clang::VarTemplateSpecializationDecl>(decl);
-        specialization != nullptr &&
-        (global_scope != nullptr || namespace_scope != nullptr) &&
-        !clang::isTemplateExplicitInstantiationOrSpecialization(
-            specialization->getTemplateSpecializationKind())) {
-      p_pending_implicit_variable_template_specializations.push_back(
-          specialization);
+    if ((global_scope != nullptr || namespace_scope != nullptr) &&
+        postponeImplicitVariableSpecialization(decl))
       continue;
-    }
 
     SgDeclarationGroupStatement *source_group_construction =
         prepareExactSourceDeclarationGroup(decl, scope);
