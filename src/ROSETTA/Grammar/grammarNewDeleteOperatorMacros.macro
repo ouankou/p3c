@@ -57,6 +57,8 @@ std::vector<std::vector<unsigned char>> $CLASSNAME::pool_live_flags;
 #endif
 
 void *$CLASSNAME::operator new(size_t Size) {
+  SgNode::requireWritableAst("$CLASSNAME is created");
+
   /* This entire function is protected by a mutex.  To avoid deadlock, be sure
    * to unlock the mutex before returning or throwing an exception. */
   ALLOC_MUTEX($CLASSNAME, lock);
@@ -151,6 +153,8 @@ void *$CLASSNAME::operator new(size_t Size) {
 }
 
 void $CLASSNAME::operator delete(void *Pointer, size_t Size) {
+  SgNode::requireWritableAst("$CLASSNAME is deleted");
+
   /* Entire function is protected by a mutex. To prevent deadlock, be sure to
    * unlock this mutex before returning or throwing an exception. */
   ALLOC_MUTEX($CLASSNAME, lock);

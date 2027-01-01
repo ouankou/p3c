@@ -3740,6 +3740,7 @@ string SageInterface::getMangledNameFromCache(SgNode *astNode) {
 std::string
 SageInterface::addMangledNameToCache(SgNode *astNode,
                                      const std::string &oldMangledName) {
+  SgNode::requireWritableAst("a mangled name is stored");
 
   SgUnorderedMapNodeToString &mangledNameCache =
       SgNode::get_globalMangledNameMap();

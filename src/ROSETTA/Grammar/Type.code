@@ -1303,6 +1303,7 @@ SgType *SgTypeOfType::get_base_type() const {
   if (!p_is_unqualified)
     return type;
   if (p_qualified_type != type) {
+    requireWritableAst("the type of typeof_unqual is stored");
     auto *self = const_cast<SgTypeOfType *>(this);
     self->p_unqualified_type = withoutQualifiers(type);
     self->p_qualified_type = type;
