@@ -2709,6 +2709,13 @@ ROSE_DLL_API void expandMacro(SgMacroExpansionExp *macro);
 ROSE_DLL_API void replaceExpression(SgExpression *oldExp, SgExpression *newExp,
                                     bool keepOldExp = false);
 
+//! Put a statement behind its labels, so that other statements can stand in
+//! front of it and a jump to a label runs them, too. Only a declaration leaves
+//! the labels of a switch.
+//!   here: f(g(1));    ->  here:; f(g(1));
+//!   default: int a;   ->  default:; int a;
+ROSE_DLL_API void separateFromLabel(SgStatement *statement);
+
 //! Give the condition or the step of a loop, an if or a switch that contains
 //! `from` a statement of its own, so that other statements can be inserted in
 //! front of it.

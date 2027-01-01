@@ -996,6 +996,9 @@ static bool canMoveAhead(SgFunctionCallExp *call) {
         SageInterface::isConstType(variable->get_type()))
       return false;
     SgNode *owner = declaration->get_parent();
+    while (isSgLabelStatement(owner) || isSgCaseOptionStmt(owner) ||
+           isSgDefaultOptionStmt(owner))
+      owner = owner->get_parent();
     return isSgBasicBlock(owner) || isSgForInitStatement(owner) ||
            isSgDeclarationGroupStatement(owner);
   }

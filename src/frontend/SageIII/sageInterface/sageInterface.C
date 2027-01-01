@@ -17783,21 +17783,6 @@ public:
   }
 };
 
-// Put a labeled statement behind its label, so that a jump to the label also
-// runs what is inserted in front of the statement.
-static void separateFromLabel(SgStatement *statement) {
-  SgLabelStatement *label = isSgLabelStatement(statement->get_parent());
-  if (label == nullptr)
-    return;
-  SgStatement *first = label;
-  while (isSgLabelStatement(first->get_parent()))
-    first = isSgLabelStatement(first->get_parent());
-  if (isBodyStatement(first))
-    makeSingleStatementBodyToBlock(first);
-  replaceStatement(statement, SageBuilder::buildNullStatement());
-  insertStatementAfter(first, statement);
-}
-
 // Return the statement of an expression, in a block or at the start of a for
 // loop, so that other statements can be inserted in front of it.
 static SgStatement *requireStatementInBlock(SgExpression *expression) {
@@ -17847,6 +17832,39 @@ static void splitControlOperators(SgExpression *from) {
 }
 
 } // namespace SageInterface
+
+void SageInterface::separateFromLabel(SgStatement *statement) {
+  auto *declaration = isSgDeclarationStatement(statement);
+  std::vector<SgStatement *> owners; // the closest first
+  size_t count = 0;
+  for (auto *owner = isSgStatement(statement->get_parent()); owner != nullptr;
+       owner = isSgStatement(owner->get_parent())) {
+    owners.push_back(owner);
+    if (isSgLabelStatement(owner)) {
+      count = owners.size();
+    } else if (declaration == nullptr) {
+      // The statement behind a label of a switch becomes a block instead: the
+      // jumps to the next labels can't pass new variables.
+      break;
+    } else if (isSgCaseOptionStmt(owner) || isSgDefaultOptionStmt(owner)) {
+      count = owners.size();
+    } else if (!isSgBasicBlock(owner) || owner == declaration->get_scope()) {
+      // Without braces, what stands behind a label can still be a block, which
+      // has no declarations of its own.
+      break;
+    }
+  }
+  if (count == 0)
+    return;
+  owners.resize(count);
+  SgStatement *label = owners.back();
+  if (isBodyStatement(label))
+    makeSingleStatementBodyToBlock(label);
+  replaceStatement(statement, SageBuilder::buildNullStatement());
+  insertStatementAfter(label, statement, false);
+  for (SgStatement *owner : owners)
+    movePreprocessingInfo(owner, statement, PreprocessingInfo::after);
+}
 
 SgAssignInitializer *SageInterface::splitExpression(SgExpression *from,
                                                     string newName /* ="" */) {

@@ -545,6 +545,8 @@ string ASTtools::toStringFileLoc(const SgLocatedNode *n) {
 }
 
 void ASTtools::separateDeclarations(SgDeclarationGroupStatement *group) {
+  // A label belongs to one statement.
+  SageInterface::separateFromLabel(group);
   SgEmptyDeclaration *place = SageBuilder::buildEmptyDeclaration(
       SgEmptyDeclaration::e_empty_declaration_source_semicolon);
   SageInterface::replaceStatement(group, place, true);

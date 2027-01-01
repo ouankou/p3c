@@ -164,7 +164,7 @@ rex_add_inliner_run_test(rex_inliner_labels c++17 -expect-inlined-count 7)
 rex_add_inliner_run_test(rex_inliner_names c++17 -expect-inlined-count 15)
 rex_add_inliner_run_test(rex_inliner_function_declarations c++17
   -expect-inlined-count 23)
-rex_add_inliner_run_test(rex_inliner_declaration_groups c++11 -expect-inlined-count 31)
+rex_add_inliner_run_test(rex_inliner_declaration_groups c++11 -expect-inlined-count 47)
 rex_add_inliner_run_test(rex_inliner_temporary_objects c++17
   -expect-inlined-count 33)
 
