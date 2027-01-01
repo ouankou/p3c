@@ -311,6 +311,16 @@ add_test(
 set_tests_properties(copyAST_standard_library PROPERTIES
                      LABELS "COPYASTTEST;rex")
 
+# Names of templates whose arguments lead to declarations elsewhere
+foreach(_input IN ITEMS rex_copy_local_arguments)
+  add_test(
+    NAME copyAST_${_input}
+    COMMAND copyExample -rose:verbose 0 -std=c++17
+            -rose:output ${ROSE_TEST_OUTPUT_DIR}/rose_${_input}.cpp
+            -c ${CMAKE_CURRENT_SOURCE_DIR}/${_input}.cpp)
+  set_tests_properties(copyAST_${_input} PROPERTIES LABELS "COPYASTTEST;rex")
+endforeach()
+
 # A tuple-like structured binding's implicit get<i> template-id is spelled in
 # the binding's scope, which the copy reaches before its holding variables.
 add_test(

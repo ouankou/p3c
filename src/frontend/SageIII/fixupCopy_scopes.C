@@ -1823,11 +1823,26 @@ class ExactCopiedTypeGraphMaterializer {
           isSgNonrealSymbol(symbol) != nullptr) {
         auto *basis = symbol->get_symbol_basis();
         ASSERT_not_null(basis);
+        auto *declaration = isSgVariableDeclaration(basis->get_parent());
+        auto *body =
+            declaration != nullptr
+                ? SageInterface::getEnclosingNode<SgFunctionDefinition>(
+                      declaration)
+                : nullptr;
+        if (body != nullptr &&
+            lookupCopiedNode(materializer_.help_, body) == nullptr &&
+            !materializer_.help_.isCopyingOriginal(body) &&
+            materializer_.help_.isInsideOfCopy(body)) {
+          // `std::set<int, decltype(less)>` can be copied before the function
+          // that declares `less`.  The function's copy binds the reference.
+          needsCopy = true;
+          return;
+        }
         if (materializer_.copyOwnedSyntax_ &&
             lookupCopiedNode(materializer_.help_, symbol) == nullptr &&
             hasNonidentityMappedOwner(basis, materializer_.help_)) {
           const SgNode *owner = basis;
-          if (auto *declaration = isSgVariableDeclaration(basis->get_parent()))
+          if (declaration != nullptr)
             owner = declaration;
           SgNode *copiedOwner = materializer_.help_.copyOrLookupOwnedAst(owner);
           ROSE_ASSERT(copiedOwner != owner);
