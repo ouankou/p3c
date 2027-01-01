@@ -440,21 +440,6 @@ semantic_template_scope_name(SgTemplateClassDeclaration *declaration) {
   return name;
 }
 
-std::string
-semantic_template_scope_name(SgTemplateInstantiationDecl *declaration) {
-  ASSERT_not_null(declaration);
-  const std::string name = declaration->get_name().getString();
-  if (name.empty() || declaration->get_templateName().is_null() ||
-      declaration->get_templateDeclaration() == nullptr) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[template-scope-name]: instantiation=%p "
-            "name=%s lacks exact template identity or source spelling\n",
-            static_cast<void *>(declaration), name.c_str());
-    ROSE_ABORT();
-  }
-  return name;
-}
-
 std::string build_explicit_qualifier_string(const SgStringList &tokens,
                                             bool explicit_global) {
   std::string qualifier;
@@ -18713,6 +18698,29 @@ string NameQualificationTraversal::setNameQualificationSupport(
   outputGlobalQualification = false;
   outputTypeEvaluation = false;
 
+  // The arguments of a template in the qualifier, as this use names them
+  const auto written_arguments = [&](SgTemplateArgumentPtrList &arguments) {
+    SgStatement *useSite = qualificationUseSite(referenceNode, explicitUseSite);
+    SgScopeStatement *useScope = SageInterface::getScope(useSite);
+    ASSERT_not_null(useScope);
+    evaluateNameQualificationForTemplateArgumentList(arguments, useScope,
+                                                     useSite);
+    SgUnparse_Info info;
+    info.set_current_source_file(
+        SageInterface::getEnclosingSourceFile(useSite));
+    info.set_current_scope(useScope);
+    // The reference node is about the whole name, not its first link.
+    info.set_reference_node_for_qualification(referenceNode);
+    info.set_template_argument_qualification_context(useSite);
+    info.set_SkipClassDefinition();
+    info.set_SkipEnumDefinition();
+    return globalUnparseToString(&arguments, &info, &nameQualifications);
+  };
+  const auto name_of_instance = [&](SgTemplateInstantiationDecl *instance) {
+    return instance->get_templateName().getString() +
+           written_arguments(instance->get_semanticTemplateArguments());
+  };
+
   for (int i = 0; i < inputNameQualificationLength; i++) {
     string scope_name;
 
@@ -18725,10 +18733,7 @@ string NameQualificationTraversal::setNameQualificationSupport(
               templateClassDefinition->get_declaration());
       ASSERT_not_null(templateClassDeclaration);
 
-      // The frontend owns declaration identity, including the semantic
-      // template-id spelling. Re-unparsing shared arguments here creates a
-      // fictitious use site while qualification is still being computed.
-      scope_name = semantic_template_scope_name(templateClassDeclaration);
+      scope_name = name_of_instance(templateClassDeclaration);
 
     } else {
       scope_name = SageInterface::get_name(scope).c_str();
@@ -18766,8 +18771,7 @@ string NameQualificationTraversal::setNameQualificationSupport(
               if (SgTemplateInstantiationDecl *templateInstantiationDecl =
                       isSgTemplateInstantiationDecl(
                           classDefinition->get_declaration())) {
-                scope_name =
-                    semantic_template_scope_name(templateInstantiationDecl);
+                scope_name = name_of_instance(templateInstantiationDecl);
               }
             }
           }
@@ -18873,34 +18877,24 @@ string NameQualificationTraversal::setNameQualificationSupport(
             ROSE_ABORT();
           }
           scope_name = nonreal_name.getString();
-          if (specifier != nullptr ||
-              nrdecl->get_nonreal_template_role() ==
-                  SgNonrealDecl::e_nonreal_template_id) {
+          if (specifier != nullptr) {
             SgStatement *useSite =
                 qualificationUseSite(referenceNode, explicitUseSite);
             SgScopeStatement *useScope = SageInterface::getScope(useSite);
             ASSERT_not_null(useScope);
-            if (specifier != nullptr)
-              traverseType(specifier, referenceNode, useScope, useSite);
-            else
-              evaluateNameQualificationForTemplateArgumentList(
-                  nrdecl->get_tpl_args(), useScope, useSite);
+            traverseType(specifier, referenceNode, useScope, useSite);
             SgUnparse_Info info;
             info.set_current_source_file(
                 SageInterface::getEnclosingSourceFile(useSite));
             info.set_current_scope(useScope);
-            // The reference node is about the whole name, not its first link.
-            if (specifier == nullptr)
-              info.set_reference_node_for_qualification(referenceNode);
             info.set_template_argument_qualification_context(useSite);
             info.set_SkipClassDefinition();
             info.set_SkipEnumDefinition();
             scope_name +=
-                specifier != nullptr
-                    ? globalUnparseToString(specifier, &info,
-                                            &nameQualifications)
-                    : globalUnparseToString(&nrdecl->get_tpl_args(), &info,
-                                            &nameQualifications);
+                globalUnparseToString(specifier, &info, &nameQualifications);
+          } else if (nrdecl->get_nonreal_template_role() ==
+                     SgNonrealDecl::e_nonreal_template_id) {
+            scope_name += written_arguments(nrdecl->get_tpl_args());
           }
           auto *outer = isSgDeclarationScope(nrdecl->get_parent());
           if (nrdecl->get_has_template_keyword() && outer != nullptr &&
@@ -18925,7 +18919,7 @@ string NameQualificationTraversal::setNameQualificationSupport(
           skip_over_scope = false;
         } else if (SgTemplateInstantiationDecl *instantiation_owner =
                        isSgTemplateInstantiationDecl(class_owner)) {
-          scope_name = semantic_template_scope_name(instantiation_owner);
+          scope_name = name_of_instance(instantiation_owner);
           next_scope = instantiation_owner->get_scope();
           skip_over_scope = false;
         } else if (class_owner != nullptr) {

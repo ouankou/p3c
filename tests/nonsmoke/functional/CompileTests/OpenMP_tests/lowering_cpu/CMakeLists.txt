@@ -154,6 +154,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_type_operands.c
     rex_omp_lowering_teams.c
     rex_omp_lowering_teams.cpp
+    rex_omp_lowering_template_argument_names.cpp
     rex_omp_lowering_template_arguments.cpp
     rex_omp_lowering_template_clauses.cpp
     rex_omp_lowering_template_names.cpp
@@ -248,6 +249,7 @@ set(OMP_LOWERING_CPU_TOKEN_CASES
     rex_omp_lowering_pragma_operator.c
     rex_omp_lowering_header_names.c
     rex_omp_lowering_target_variables.cpp
+    rex_omp_lowering_template_argument_names.cpp
     rex_omp_lowering_template_parameters.cpp
     rex_omp_lowering_template_types.cpp
     rex_omp_lowering_local_type_names.cpp
