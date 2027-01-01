@@ -21,14 +21,6 @@ private:
   // that would not be unparsed. This is needed to determine where to store the
   // unparsed included files.
 
-  // Keeps track of all #include directives that include a *not* unparsed file
-  // into a *not* unparsed file.
-  std::set<PreprocessingInfo *> notUnparsedPreprocessingInfos;
-
-  // Keeps all paths to which files are unparsed. This is needed to avoid name
-  // collisions.
-  std::set<std::string> unparsePaths;
-
   // Keeps all paths that should be used with -I command line option for the
   // compiler. Note that the order of -I paths matters. We should avoid
   // situations when includes that have "up folder" jumps look outside the
@@ -68,6 +60,8 @@ private:
   std::map<std::string, std::string> copyMap;
   // The headers that don't have the path that their include directives name
   std::set<std::string> movedHeaders;
+  // Whether the compiler searches the folder for the headers
+  bool searchesOutputFolder = true;
   std::map<std::string, std::set<std::string>> includingPathsMap;
   std::map<std::string, std::set<PreprocessingInfo *>>
       includingPreprocessingInfos;
@@ -78,9 +72,8 @@ private:
   void prepareForNewIteration();
   void initializeFilesToUnparse();
   void collectAdditionalFilesToUnparse();
-  bool isConflictingIncludePath(const std::string &includePath);
-  bool isGeneratedAs(const std::string &generatedFile,
-                     const std::string &includePath) const;
+  bool isIn(const SgStringList &(SgSourceFile::*list)() const,
+            const std::string &header) const;
   bool keepsIncludeName(PreprocessingInfo &directive);
   void applyFunctionToIncludingPreprocessingInfos(
       const std::set<std::string> &includedFiles,
@@ -95,16 +88,13 @@ private:
   void
   updatePreprocessingInfoPaths(const std::string &includedFile,
                                PreprocessingInfo *includingPreprocessingInfo);
-  void collectNotUnparsedPreprocessingInfos(
-      const std::string &includedFile,
-      PreprocessingInfo *includingPreprocessingInfo);
   void planOutputPaths();
   std::string plannedOutput(const std::string &header) const;
   std::string generatedPath(const std::string &inputPath) const;
   std::string includedOutput(PreprocessingInfo &directive,
                              const std::string &includer_output) const;
   void collectIncludeCompilerPaths();
-  void collectNotUnparsedFilesThatRequireUnparsingToAvoidFileNameCollisions();
+  void collectFilesThatFindOtherHeaders();
   void addIncludeCompilerPath(int upFolderCount,
                               const std::string &includeCompilerPath);
   void addToUnparseScopesMap(const std::string &fileName, SgNode *startNode,

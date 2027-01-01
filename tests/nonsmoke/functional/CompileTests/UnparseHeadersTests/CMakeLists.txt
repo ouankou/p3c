@@ -243,3 +243,25 @@ foreach(_mode ast tokens)
   set_tests_properties(unparse_headers_rex_written_includes_${_mode}
     PROPERTIES LABELS "UNPARSEHEADERTEST;rex;UNPARSER;headers")
 endforeach()
+
+# A header of a library must not find a generated header with the same name.
+set(_rex_library_flags -std=c++17 -w -rose:verbose 0
+  -rose:unparseHeaderFiles -rose:unparseHeaderFilesRootFolder headers
+  -isystem ${CMAKE_CURRENT_SOURCE_DIR}/rex_library_names/library)
+function(add_rex_library_headers_test name mode)
+  add_test(
+    NAME unparse_headers_${name}_${mode}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    COMMAND ${BASH_EXECUTABLE} -c
+      "set -e; rm -rf ${name}_${mode}; mkdir ${name}_${mode}; \
+       cd ${name}_${mode}; \"$@\"; ./program"
+      dummy
+      $<TARGET_FILE:TestUnparseHeaders> ${_rex_library_flags}
+      ${_flags_${mode}} ${CMAKE_CURRENT_SOURCE_DIR}/${name}/${name}.cpp
+      -o program)
+  set_tests_properties(unparse_headers_${name}_${mode}
+    PROPERTIES LABELS "UNPARSEHEADERTEST;rex;UNPARSER;headers")
+endfunction()
+foreach(_mode ast tokens)
+  add_rex_library_headers_test(rex_library_names ${_mode})
+endforeach()

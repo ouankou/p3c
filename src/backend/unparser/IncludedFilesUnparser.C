@@ -1578,7 +1578,9 @@ void IncludedFilesUnparser::figureOutWhichFilesToUnparse() {
   // A more efficient way would be to do it incrementally rather than repeating
   // the whole iteration. But the probability of more than one iteration is
   // extremely low, so an average overhead is very insignificant.
+  bool searched = searchesOutputFolder;
   do {
+    searched = searchesOutputFolder;
     prepareForNewIteration();
 
     // A relocated or regenerated header changes the include search result for
@@ -1602,15 +1604,7 @@ void IncludedFilesUnparser::figureOutWhichFilesToUnparse() {
 
     collectIncludeCompilerPaths();
 
-    if (SgProject::get_unparseHeaderFilesDebug() >= 4) {
-      printf("In IncludedFilesUnparser::figureOutWhichFilesToUnparse(): "
-             "calling applyFunctionToIncludingPreprocessingInfos(allFiles) \n");
-    }
-
-    applyFunctionToIncludingPreprocessingInfos(
-        allFiles, &IncludedFilesUnparser::collectNotUnparsedPreprocessingInfos);
-
-    collectNotUnparsedFilesThatRequireUnparsingToAvoidFileNameCollisions();
+    collectFilesThatFindOtherHeaders();
 
     if (SgProject::get_verbose() > 0) {
       cout << "\nAdditional files to unparse due to path conflicts:" << endl;
@@ -1622,7 +1616,7 @@ void IncludedFilesUnparser::figureOutWhichFilesToUnparse() {
       printf("At bottom of DO WHILE loop: newFilesToUnparse.size() = %zu \n",
              newFilesToUnparse.size());
     }
-  } while (!newFilesToUnparse.empty());
+  } while (!newFilesToUnparse.empty() || searched != searchesOutputFolder);
 
   // Include relocation is part of the output plan for both AST and token
   // emission. Token replay receives the same invocation-owned rewrite map, so
@@ -1642,16 +1636,14 @@ void IncludedFilesUnparser::prepareForNewIteration() {
   filesToUnparse.insert(newFilesToUnparse.begin(), newFilesToUnparse.end());
   newFilesToUnparse.clear();
   includingPathsMap.clear();
-  notUnparsedPreprocessingInfos.clear();
   unparseMap.clear();
   copyMap.clear();
   movedHeaders.clear();
-  unparsePaths.clear();
   includeCompilerPaths.clear();
 
-  // The unparse root path is always included (though could be redundant if no
-  // included files need unparsing).
-  addIncludeCompilerPath(0, unparseRootPath);
+  // Copied headers find the other headers of this folder by name.
+  if (searchesOutputFolder)
+    addIncludeCompilerPath(0, unparseRootPath);
 }
 
 bool IncludedFilesUnparser::isInputFile(const string &absoluteFileName) {
@@ -1666,33 +1658,61 @@ string IncludedFilesUnparser::getCopiedFileOutputPath(
              : "";
 }
 
-void IncludedFilesUnparser::
-    collectNotUnparsedFilesThatRequireUnparsingToAvoidFileNameCollisions() {
+// A file that isn't written keeps its include directives.  If one of them
+// leads to another header now, p3c has to write the file, too.
+void IncludedFilesUnparser::collectFilesThatFindOtherHeaders() {
   newFilesToUnparse.clear();
-  for (set<PreprocessingInfo *>::const_iterator preprocessingInfoPtr =
-           notUnparsedPreprocessingInfos.begin();
-       preprocessingInfoPtr != notUnparsedPreprocessingInfos.end();
-       preprocessingInfoPtr++) {
-    IncludeDirective includeDirective((*preprocessingInfoPtr)->getString());
-    const string &includePath = includeDirective.getIncludedPath();
-    if (isConflictingIncludePath(includePath)) {
-      newFilesToUnparse.insert(
-          (*preprocessingInfoPtr)->get_file_info()->get_physical_filename());
-    }
-  }
-  // A copied file keeps its include directives.  One that no longer finds its
-  // header has to change, so p3c writes the file.
   for (const auto &[header, directives] : includingPreprocessingInfos) {
     const string output = plannedOutput(header);
     for (PreprocessingInfo *directive : directives) {
       const string includer =
           directive->get_file_info()->get_physical_filename();
+      if (filesToUnparse.find(includer) != filesToUnparse.end())
+        continue;
       const auto copy = copyMap.find(includer);
-      if (!output.empty() && copy != copyMap.end() &&
-          includedOutput(*directive, copy->second) != output)
+      const bool is_copied = copy != copyMap.end();
+      const IncludeDirective include(directive->getString());
+      // A header next to the file comes first.
+      if (!is_copied && include.isQuotedInclude() &&
+          FileHelper::fileExists(FileHelper::concatenatePaths(
+              FileHelper::getParentFolder(includer),
+              include.getIncludedPath())))
+        continue;
+      const string found =
+          includedOutput(*directive, is_copied ? copy->second : "");
+      // A copy of the header has the same content.
+      if (found != output && (is_copied || !found.empty() ||
+                              unparseMap.find(header) != unparseMap.end()))
         newFilesToUnparse.insert(includer);
     }
   }
+  // A header of the system must not find a generated file, as <endian.h> in
+  // <stdlib.h> if the program has an endian.h, too.  Then the compiler doesn't
+  // search the folder, and the headers in it name each other by their paths.
+  if (searchesOutputFolder &&
+      std::any_of(
+          newFilesToUnparse.begin(), newFilesToUnparse.end(),
+          [&](const string &file) {
+            return isIn(
+                &SgSourceFile::get_frontendSystemIncludeOwnershipPathList,
+                file);
+          })) {
+    searchesOutputFolder = false;
+    newFilesToUnparse.clear();
+  }
+}
+
+// Whether a source file lists the header
+bool IncludedFilesUnparser::isIn(const SgStringList &(SgSourceFile::*list)()
+                                     const,
+                                 const string &header) const {
+  for (SgFile *file : projectNode->get_fileList())
+    if (const SgSourceFile *source = isSgSourceFile(file)) {
+      const SgStringList &headers = (source->*list)();
+      if (std::find(headers.begin(), headers.end(), header) != headers.end())
+        return true;
+    }
+  return false;
 }
 
 string IncludedFilesUnparser::plannedOutput(const string &header) const {
@@ -1704,67 +1724,34 @@ string IncludedFilesUnparser::plannedOutput(const string &header) const {
   return "";
 }
 
-// The planned file that the directive finds in a file at this place, or nothing
+// The file of the output folder that the directive finds in a file at this
+// place (or in one outside of the folder), or nothing.  The folder can have
+// files of an earlier run.
 string
 IncludedFilesUnparser::includedOutput(PreprocessingInfo &directive,
                                       const string &includer_output) const {
   const IncludeDirective include(directive.getString());
   vector<string> directories;
-  if (include.isQuotedInclude())
+  if (include.isQuotedInclude() && !includer_output.empty())
     directories.push_back(FileHelper::getParentFolder(
         FileHelper::concatenatePaths(unparseRootPath, includer_output)));
   for (const auto &[priority, directory] : includeCompilerPaths)
     directories.push_back(directory);
   for (const string &directory : directories) {
-    const std::filesystem::path found =
-        std::filesystem::path(
-            FileHelper::concatenatePaths(directory, include.getIncludedPath()))
-            .lexically_normal()
-            .lexically_relative(unparseRootPath);
+    const string path =
+        FileHelper::concatenatePaths(directory, include.getIncludedPath());
+    const string found = std::filesystem::path(path)
+                             .lexically_normal()
+                             .lexically_relative(unparseRootPath)
+                             .string();
     for (const map<string, string> *planned : {&unparseMap, &copyMap})
       for (const auto &entry : *planned)
         if (entry.second == found)
-          return entry.second;
+          return found;
+    if (FileHelper::fileExists(path))
+      return found;
   }
   return "";
-}
-
-// Whether an added directory gives the generated file this name
-bool IncludedFilesUnparser::isGeneratedAs(const string &generatedFile,
-                                          const string &includePath) const {
-  return std::any_of(
-      includeCompilerPaths.begin(), includeCompilerPaths.end(),
-      [&](const pair<int, string> &added) {
-        return FileHelper::areEquivalentPaths(
-            FileHelper::concatenatePaths(added.second, includePath),
-            generatedFile);
-      });
-}
-
-bool IncludedFilesUnparser::isConflictingIncludePath(
-    const string &includePath) {
-  for (list<pair<int, string>>::const_iterator includeCompilerPathsIterator =
-           includeCompilerPaths.begin();
-       includeCompilerPathsIterator != includeCompilerPaths.end();
-       includeCompilerPathsIterator++) {
-    const string &potentialIncludedFilePath = FileHelper::concatenatePaths(
-        includeCompilerPathsIterator->second, includePath);
-    if (FileHelper::fileExists(potentialIncludedFilePath)) {
-      // This is a conflict with an existing file.
-      return true;
-    }
-    for (set<string>::const_iterator unparsePathPtr = unparsePaths.begin();
-         unparsePathPtr != unparsePaths.end(); unparsePathPtr++) {
-      const string &unparsedIncludedFilePath =
-          FileHelper::concatenatePaths(unparseRootPath, *unparsePathPtr);
-      if (FileHelper::areEquivalentPaths(potentialIncludedFilePath,
-                                         unparsedIncludedFilePath)) {
-        // This is a conflict with a file that will be unparsed.
-        return true;
-      }
-    }
-  }
-  return false;
 }
 
 // TODO: Probably this would not handle correctly cases like #include
@@ -1871,13 +1858,8 @@ bool IncludedFilesUnparser::keepsIncludeName(PreprocessingInfo &directive) {
   if (directive.getTypeOfDirective() !=
       PreprocessingInfo::CpreprocessorIncludeDeclaration)
     return false;
-  const IncludeDirective include(directive.getString());
-  const string &name = include.getIncludedPath();
-  return include.isAngledInclude() && !isConflictingIncludePath(name) &&
-         std::none_of(
-             filesToCopy.begin(), filesToCopy.end(), [&](const string &file) {
-               return isGeneratedAs(getCopiedFileOutputPath(file), name);
-             });
+  return IncludeDirective(directive.getString()).isAngledInclude() &&
+         includedOutput(directive, "").empty();
 }
 
 // The path of the file that p3c writes for this input file or header
@@ -2121,22 +2103,7 @@ void IncludedFilesUnparser::planOutputPaths() {
     }
   };
   planFiles(filesToUnparse, unparseMap, "unparse-output");
-  for (const auto &entry : unparseMap)
-    unparsePaths.insert(entry.second);
   planFiles(filesToCopy, copyMap, "copy-output");
-}
-
-void IncludedFilesUnparser::collectNotUnparsedPreprocessingInfos(
-    const string &includedFile, PreprocessingInfo *includingPreprocessingInfo) {
-  string normalizedIncludingFileName =
-      includingPreprocessingInfo->get_file_info()->get_physical_filename();
-  if (filesToUnparse.find(includedFile) == filesToUnparse.end() &&
-      filesToUnparse.find(normalizedIncludingFileName) ==
-          filesToUnparse.end()) {
-    // If both the included and the including files are NOT unparsed, collect
-    // the including PreprocessingInfo.
-    notUnparsedPreprocessingInfos.insert(includingPreprocessingInfo);
-  }
 }
 
 void IncludedFilesUnparser::collectIncludingPathsFromUnaffectedFiles(
@@ -2333,7 +2300,7 @@ void IncludedFilesUnparser::collectNewFilesToUnparse(
     const string &includedFile, PreprocessingInfo *includingPreprocessingInfo) {
 
   IncludeDirective includeDirective(includingPreprocessingInfo->getString());
-  if (includeDirective.isQuotedInclude() ||
+  if (!searchesOutputFolder || includeDirective.isQuotedInclude() ||
       FileHelper::isAbsolutePath(includeDirective.getIncludedPath())) {
     string normalizedIncludingFileName =
         includingPreprocessingInfo->get_file_info()->get_physical_filename();
