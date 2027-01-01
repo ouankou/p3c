@@ -1723,6 +1723,8 @@ void UnparseLanguageIndependentConstructs::unparseTokens(
             sourceFile->getFileName().c_str(), begin, end, tokens.size());
     ROSE_ABORT();
   }
+  const std::map<int, std::string> &planned =
+      unp->plannedTokenTexts(sourceFile);
   for (int index = begin; index < end; ++index) {
     SgToken *token = tokens.at(index);
     if (token == nullptr || token->get_lexeme_string().empty()) {
@@ -1734,7 +1736,12 @@ void UnparseLanguageIndependentConstructs::unparseTokens(
     }
     if (!token->isOutputInCodeGeneration())
       continue;
-    const std::string text = token->get_lexeme_string();
+    const auto other_text = planned.find(index);
+    const std::string text = other_text != planned.end()
+                                 ? other_text->second
+                                 : token->get_lexeme_string();
+    if (text.empty())
+      continue;
     if (behindNewStatement) {
       if (text.find_first_not_of(" \t\r\f\v\n") != std::string::npos ||
           text.find('\n') == std::string::npos)

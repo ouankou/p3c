@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -127,6 +128,9 @@ struct TokenUnparseFrontierFileContext {
     SgStatement *owner;
   };
   std::map<int, TrailingText> trailingTexts;
+  // Tokens whose text isn't that of the source, such as an include directive
+  // that names a header where p3c writes it
+  std::map<int, std::string> plannedTexts;
   bool transformationAnalysisComplete = false;
 
   void adoptFrontierNode(SgStatement *statement, FrontierNode *frontierNode);
@@ -166,6 +170,8 @@ public:
   TokenUnparseFrontierFileContext &file(SgSourceFile *sourceFile);
   const TokenUnparseFrontierFileContext &file(SgSourceFile *sourceFile) const;
   bool hasFile(SgSourceFile *sourceFile) const;
+  // Plans other texts for the tokens of comments and directives.
+  void planTexts(const std::map<const PreprocessingInfo *, std::string> &texts);
 };
 
 class FrontierDetectionForTokenStreamMapping_SynthesizedAttribute {

@@ -2105,6 +2105,14 @@ Unparser::tokenUnparseFrontier(SgSourceFile *sourceFile) const {
   return tokenUnparseFrontiers->file(sourceFile);
 }
 
+const std::map<int, std::string> &
+Unparser::plannedTokenTexts(SgSourceFile *sourceFile) const {
+  static const std::map<int, std::string> none;
+  return tokenUnparseFrontiers != nullptr
+             ? tokenUnparseFrontiers->file(sourceFile).plannedTexts
+             : none;
+}
+
 const TokenUnparseFrontierContext &Unparser::tokenUnparseContext() const {
   if (tokenUnparseFrontiers == nullptr) {
     fprintf(stderr, "REX_UNPARSE_INVARIANT[token-frontier]: unparser has no "
@@ -4640,6 +4648,7 @@ void unparseIncludedFiles(
                                               unparseScopesMap);
       buildFirstAndLastStatementsForIncludeFiles(project,
                                                  *effectiveTokenFrontiers);
+      effectiveTokenFrontiers->planTexts(*effectivePreprocessingInfoRewrites);
     }
 
     // Validate the complete header plan before creating any output file. A

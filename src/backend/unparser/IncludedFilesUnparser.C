@@ -1241,8 +1241,8 @@ requireExactIncludedHeaderEdge(const string &absoluteFileName,
   // Parent components are valid source syntax: a file in a subdirectory can
   // include a header beside that directory with "../header.h". Safety is a
   // property of the fully resolved output path, not of one edge spelling.
-  // populateUnparseMap() and getCopiedFileOutputPath() normalize the complete
-  // include chain and hard-fail if it escapes the configured output root.
+  // planOutputPaths() normalizes the complete include chain and keeps it in the
+  // configured output root.
 
   const string parentFileName = parentIncludeFile->get_filename();
   if (parentFileName.empty()) {
@@ -1598,7 +1598,7 @@ void IncludedFilesUnparser::figureOutWhichFilesToUnparse() {
         filesToUnparse,
         &IncludedFilesUnparser::collectIncludingPathsFromUnaffectedFiles);
 
-    populateUnparseMap();
+    planOutputPaths();
 
     collectIncludeCompilerPaths();
 
@@ -1644,6 +1644,8 @@ void IncludedFilesUnparser::prepareForNewIteration() {
   includingPathsMap.clear();
   notUnparsedPreprocessingInfos.clear();
   unparseMap.clear();
+  copyMap.clear();
+  movedHeaders.clear();
   unparsePaths.clear();
   includeCompilerPaths.clear();
 
@@ -1658,91 +1660,10 @@ bool IncludedFilesUnparser::isInputFile(const string &absoluteFileName) {
 
 string IncludedFilesUnparser::getCopiedFileOutputPath(
     const string &absoluteFileName) const {
-  const string &normalizedFileName = absoluteFileName;
-  if (normalizedFileName.empty()) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[header-output]: copied input=%s has no "
-            "normalized filename\n",
-            absoluteFileName.c_str());
-    ROSE_ABORT();
-  }
-  if (filesToCopy.find(normalizedFileName) == filesToCopy.end())
-    return "";
-
-  if (isProjectInputFile(projectNode, normalizedFileName)) {
-    return FileHelper::concatenatePaths(
-        unparseRootPath,
-        projectInputRelativeOutputPath(projectNode, normalizedFileName));
-  }
-
-  vector<string> reverseIncludeSpellings;
-  set<string> visited;
-  string currentFileName = normalizedFileName;
-  string resolvedAncestorOutput;
-  while (resolvedAncestorOutput.empty()) {
-    if (!visited.insert(currentFileName).second) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[header-output-graph]: copied header=%s "
-              "has a cyclic include-parent chain at %s\n",
-              normalizedFileName.c_str(), currentFileName.c_str());
-      ROSE_ABORT();
-    }
-
-    const ExactIncludedHeaderEdge edge = requireExactIncludedHeaderEdge(
-        currentFileName, unparseSourceFileMap, "copy-output");
-    reverseIncludeSpellings.push_back(edge.includeSpelling);
-
-    const auto parentOutput = unparseMap.find(edge.parentFileName);
-    if (parentOutput != unparseMap.end()) {
-      if (parentOutput->second.empty()) {
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[header-output-graph]: copied header=%s "
-                "parent=%s has an empty resolved output\n",
-                normalizedFileName.c_str(), edge.parentFileName.c_str());
-        ROSE_ABORT();
-      }
-      resolvedAncestorOutput = parentOutput->second;
-      break;
-    }
-
-    if (isProjectInputFile(projectNode, edge.parentFileName)) {
-      resolvedAncestorOutput =
-          projectInputRelativeOutputPath(projectNode, edge.parentFileName);
-      break;
-    }
-
-    if (filesToCopy.find(edge.parentFileName) == filesToCopy.end()) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[header-output-graph]: copied header=%s "
-              "parent=%s has no resolved unparse or copy output\n",
-              normalizedFileName.c_str(), edge.parentFileName.c_str());
-      ROSE_ABORT();
-    }
-    currentFileName = edge.parentFileName;
-  }
-
-  string relativeOutput = resolvedAncestorOutput;
-  for (auto spelling = reverseIncludeSpellings.rbegin();
-       spelling != reverseIncludeSpellings.rend(); ++spelling) {
-    string parentOutputDirectory = Rose::getPathFromFileName(relativeOutput);
-    if (parentOutputDirectory == ".")
-      parentOutputDirectory.clear();
-    const std::filesystem::path outputPath =
-        std::filesystem::path(
-            makeRelativeOutputPath(parentOutputDirectory, *spelling))
-            .lexically_normal();
-    if (outputPath.is_absolute() || !isParentRelativeToRoot(outputPath)) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[header-output]: copied header=%s exact "
-              "include graph escapes the unparse root at %s\n",
-              normalizedFileName.c_str(),
-              Rose::FileSystem::toString(outputPath).c_str());
-      ROSE_ABORT();
-    }
-    relativeOutput = Rose::FileSystem::toString(outputPath);
-  }
-
-  return FileHelper::concatenatePaths(unparseRootPath, relativeOutput);
+  const auto output = copyMap.find(absoluteFileName);
+  return output != copyMap.end()
+             ? FileHelper::concatenatePaths(unparseRootPath, output->second)
+             : "";
 }
 
 void IncludedFilesUnparser::
@@ -1759,6 +1680,53 @@ void IncludedFilesUnparser::
           (*preprocessingInfoPtr)->get_file_info()->get_physical_filename());
     }
   }
+  // A copied file keeps its include directives.  One that no longer finds its
+  // header has to change, so p3c writes the file.
+  for (const auto &[header, directives] : includingPreprocessingInfos) {
+    const string output = plannedOutput(header);
+    for (PreprocessingInfo *directive : directives) {
+      const string includer =
+          directive->get_file_info()->get_physical_filename();
+      const auto copy = copyMap.find(includer);
+      if (!output.empty() && copy != copyMap.end() &&
+          includedOutput(*directive, copy->second) != output)
+        newFilesToUnparse.insert(includer);
+    }
+  }
+}
+
+string IncludedFilesUnparser::plannedOutput(const string &header) const {
+  for (const map<string, string> *planned : {&unparseMap, &copyMap}) {
+    const auto output = planned->find(header);
+    if (output != planned->end())
+      return output->second;
+  }
+  return "";
+}
+
+// The planned file that the directive finds in a file at this place, or nothing
+string
+IncludedFilesUnparser::includedOutput(PreprocessingInfo &directive,
+                                      const string &includer_output) const {
+  const IncludeDirective include(directive.getString());
+  vector<string> directories;
+  if (include.isQuotedInclude())
+    directories.push_back(FileHelper::getParentFolder(
+        FileHelper::concatenatePaths(unparseRootPath, includer_output)));
+  for (const auto &[priority, directory] : includeCompilerPaths)
+    directories.push_back(directory);
+  for (const string &directory : directories) {
+    const std::filesystem::path found =
+        std::filesystem::path(
+            FileHelper::concatenatePaths(directory, include.getIncludedPath()))
+            .lexically_normal()
+            .lexically_relative(unparseRootPath);
+    for (const map<string, string> *planned : {&unparseMap, &copyMap})
+      for (const auto &entry : *planned)
+        if (entry.second == found)
+          return entry.second;
+  }
+  return "";
 }
 
 // Whether an added directory gives the generated file this name
@@ -1814,6 +1782,9 @@ void IncludedFilesUnparser::collectIncludeCompilerPaths() {
            includingPathsMap.begin();
        mapEntry != includingPathsMap.end(); mapEntry++) {
     string fileToUnparse = mapEntry->first;
+    // The files that include it are written, too.
+    if (movedHeaders.find(fileToUnparse) != movedHeaders.end())
+      continue;
     if (SgProject::get_unparseHeaderFilesDebug() >= 4) {
       printf(" --- In loop over includingPathsMap: fileToUnparse = %s \n",
              fileToUnparse.c_str());
@@ -1909,6 +1880,38 @@ bool IncludedFilesUnparser::keepsIncludeName(PreprocessingInfo &directive) {
              });
 }
 
+// The path of the file that p3c writes for this input file or header
+string IncludedFilesUnparser::generatedPath(const string &inputPath) const {
+  for (SgFile *projectFile : projectNode->get_fileList()) {
+    SgSourceFile *sourceFile = isSgSourceFile(projectFile);
+    if (sourceFile == nullptr || sourceFile->getFileName() != inputPath)
+      continue;
+    const string configuredOutput = sourceFile->get_unparse_output_filename();
+    const string outputPath = FileHelper::normalizePath(
+        FileHelper::isAbsolutePath(configuredOutput)
+            ? configuredOutput
+            : FileHelper::concatenatePaths(workingDirectory, configuredOutput));
+    if (configuredOutput.empty() || outputPath.empty()) {
+      fprintf(stderr,
+              "REX_UNPARSE_INVARIANT[include-rewrite]: CLI input=%s has no "
+              "exact generated output path\n",
+              inputPath.c_str());
+      ROSE_ABORT();
+    }
+    return outputPath;
+  }
+  const auto output = unparseMap.find(inputPath);
+  if (output == unparseMap.end() || output->second.empty()) {
+    fprintf(stderr,
+            "REX_UNPARSE_INVARIANT[include-rewrite]: header=%s has no exact "
+            "generated output plan\n",
+            inputPath.c_str());
+    ROSE_ABORT();
+  }
+  return FileHelper::normalizePath(
+      FileHelper::concatenatePaths(unparseRootPath, output->second));
+}
+
 void IncludedFilesUnparser::updatePreprocessingInfoPaths(
     const string &includedFile, PreprocessingInfo *includingPreprocessingInfo) {
   ASSERT_not_null(includingPreprocessingInfo);
@@ -1959,61 +1962,11 @@ void IncludedFilesUnparser::updatePreprocessingInfoPaths(
       // resolves that edge before any user -I directory with a colliding
       // basename.  A bracketed path relative to the common unparse root loses
       // this ownership and can silently bind to a different user header.
-      auto requireProjectInputOutput = [&](const string &inputPath) {
-        for (SgFile *projectFile : projectNode->get_fileList()) {
-          SgSourceFile *sourceFile = isSgSourceFile(projectFile);
-          if (sourceFile == nullptr || sourceFile->getFileName() != inputPath) {
-            continue;
-          }
-          const string configuredOutput =
-              sourceFile->get_unparse_output_filename();
-          const string outputPath = FileHelper::normalizePath(
-              FileHelper::isAbsolutePath(configuredOutput)
-                  ? configuredOutput
-                  : FileHelper::concatenatePaths(workingDirectory,
-                                                 configuredOutput));
-          if (outputPath.empty()) {
-            fprintf(stderr,
-                    "REX_UNPARSE_INVARIANT[include-rewrite]: CLI input=%s "
-                    "has no exact generated output path\n",
-                    inputPath.c_str());
-            ROSE_ABORT();
-          }
-          return outputPath;
-        }
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[include-rewrite]: CLI input=%s has "
-                "no owning project source file\n",
-                inputPath.c_str());
-        ROSE_ABORT();
-      };
-      auto requireGeneratedOutput =
-          [&](const string &inputPath,
-              map<string, string>::const_iterator outputPlan) {
-            if (isInputFile(inputPath)) {
-              return requireProjectInputOutput(inputPath);
-            }
-            if (outputPlan == unparseMap.end() || outputPlan->second.empty()) {
-              fprintf(stderr,
-                      "REX_UNPARSE_INVARIANT[include-rewrite]: header=%s has "
-                      "no exact generated output plan\n",
-                      inputPath.c_str());
-              ROSE_ABORT();
-            }
-            return FileHelper::normalizePath(FileHelper::concatenatePaths(
-                unparseRootPath, outputPlan->second));
-          };
-
-      const auto includingFileUnparseMapEntry =
-          unparseMap.find(normalizedIncludingFileName);
-      const string includingOutput = requireGeneratedOutput(
-          normalizedIncludingFileName, includingFileUnparseMapEntry);
-      const string includedOutput =
-          requireGeneratedOutput(includedFile, includedFileUnparseMapEntry);
-      string includingOutputFolder =
+      const string includingOutput = generatedPath(normalizedIncludingFileName);
+      const string includedOutput = generatedPath(includedFile);
+      const string includingOutputFolder =
           FileHelper::getParentFolder(includingOutput);
-      if (includingOutput.empty() || includedOutput.empty() ||
-          includingOutputFolder.empty()) {
+      if (includingOutputFolder.empty()) {
         fprintf(stderr,
                 "REX_UNPARSE_INVARIANT[include-rewrite]: edge from=%s to=%s "
                 "has incomplete generated output identity\n",
@@ -2037,18 +1990,8 @@ void IncludedFilesUnparser::updatePreprocessingInfoPaths(
       // unparsed including file's containing folder. If the included file is
       // copied into the generated header tree, target that copy so transformed
       // headers in the same include graph remain visible.
-      string includingFileUnparseFolder;
-      map<string, string>::const_iterator includingFileUnparseMapEntry =
-          unparseMap.find(normalizedIncludingFileName);
-      if (includingFileUnparseMapEntry != unparseMap.end()) {
-        ROSE_ASSERT(includingFileUnparseMapEntry != unparseMap.end());
-        includingFileUnparseFolder =
-            FileHelper::getParentFolder(FileHelper::concatenatePaths(
-                unparseRootPath, includingFileUnparseMapEntry->second));
-      } else {
-        ROSE_ASSERT(isInputFile(normalizedIncludingFileName));
-        includingFileUnparseFolder = workingDirectory;
-      }
+      const string includingFileUnparseFolder = FileHelper::getParentFolder(
+          generatedPath(normalizedIncludingFileName));
 
       const string copiedIncludedFilePath =
           getCopiedFileOutputPath(includedFile);
@@ -2093,98 +2036,94 @@ void IncludedFilesUnparser::updatePreprocessingInfoPaths(
   }
 }
 
-void IncludedFilesUnparser::populateUnparseMap() {
-  auto recordOutput = [this](const string &inputFileName,
-                             const string &relativeOutput) {
+// Every written or copied header gets a file of its own, where the include
+// directive in the generated file around it finds it.  It moves if that isn't
+// in the folder for the headers, as "../x.h" in a header that was found on the
+// search path, or if another header has this place, as <x.h> in two directories
+// of the search path.
+void IncludedFilesUnparser::planOutputPaths() {
+  set<string> outputPaths;
+  const auto recordOutput = [&](map<string, string> &outputs,
+                                const string &inputFileName,
+                                const string &relativeOutput) {
     const std::filesystem::path normalizedOutput =
         std::filesystem::path(relativeOutput).lexically_normal();
-    if (normalizedOutput.is_absolute() ||
-        !isParentRelativeToRoot(normalizedOutput)) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[header-output]: input=%s planned output "
-              "escapes the unparse root: %s\n",
-              inputFileName.c_str(),
-              Rose::FileSystem::toString(normalizedOutput).c_str());
-      ROSE_ABORT();
-    }
-    const string normalizedOutputString =
-        Rose::FileSystem::toString(normalizedOutput);
-    if (unparsePaths.find(normalizedOutputString) != unparsePaths.end()) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[header-output-collision]: input=%s "
-              "collides at exact output path %s\n",
-              inputFileName.c_str(), normalizedOutputString.c_str());
-      ROSE_ABORT();
-    }
-    const auto insertion =
-        unparseMap.emplace(inputFileName, normalizedOutputString);
-    if (!insertion.second) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[header-output]: input=%s received "
-              "multiple output plans\n",
-              inputFileName.c_str());
-      ROSE_ABORT();
-    }
-    unparsePaths.insert(normalizedOutputString);
-  };
-
-  // A basename has no include-edge provenance, so it is valid only for a file
-  // named explicitly on the command line. Every included header is placed from
-  // its exact frontend-owned include edge below.
-  set<string> pendingIncludeRelativePaths;
-  for (const string &fileToUnparse : filesToUnparse) {
-    if (isInputFile(fileToUnparse)) {
-      recordOutput(fileToUnparse,
-                   projectInputRelativeOutputPath(projectNode, fileToUnparse));
-    } else {
-      pendingIncludeRelativePaths.insert(fileToUnparse);
-    }
-  }
-
-  bool placedIncludeRelativePath = true;
-  while (placedIncludeRelativePath && !pendingIncludeRelativePaths.empty()) {
-    placedIncludeRelativePath = false;
-    for (auto file = pendingIncludeRelativePaths.begin();
-         file != pendingIncludeRelativePaths.end();) {
-      const string fileToUnparse = *file;
-      const ExactIncludedHeaderEdge edge = requireExactIncludedHeaderEdge(
-          fileToUnparse, unparseSourceFileMap, "unparse-output");
-      const auto parentOutput = unparseMap.find(edge.parentFileName);
-      if (parentOutput == unparseMap.end()) {
-        ++file;
-        continue;
-      }
-
-      if (parentOutput->second.empty()) {
+    ROSE_ASSERT(!normalizedOutput.is_absolute());
+    std::filesystem::path place;
+    for (const std::filesystem::path &part : normalizedOutput)
+      if (part != "..")
+        place /= part;
+    std::filesystem::path output = place;
+    for (int number = 1;
+         !outputPaths.insert(Rose::FileSystem::toString(output)).second;
+         ++number)
+      output = place.parent_path() / ("rex_" + std::to_string(number)) /
+               place.filename();
+    if (output != normalizedOutput) {
+      if (isInputFile(inputFileName)) {
         fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[header-output-graph]: header=%s "
-                "parent=%s has an empty resolved output\n",
-                fileToUnparse.c_str(), edge.parentFileName.c_str());
+                "REX_UNPARSE_INVARIANT[header-output-collision]: input=%s "
+                "can't have its exact output path %s\n",
+                inputFileName.c_str(),
+                Rose::FileSystem::toString(normalizedOutput).c_str());
         ROSE_ABORT();
       }
-      string parentOutputDirectory =
-          Rose::getPathFromFileName(parentOutput->second);
-      if (parentOutputDirectory == ".")
-        parentOutputDirectory.clear();
-
-      recordOutput(fileToUnparse, makeRelativeOutputPath(parentOutputDirectory,
-                                                         edge.includeSpelling));
-      file = pendingIncludeRelativePaths.erase(file);
-      placedIncludeRelativePath = true;
+      movedHeaders.insert(inputFileName);
     }
-  }
+    outputs.emplace(inputFileName, Rose::FileSystem::toString(output));
+  };
 
-  if (!pendingIncludeRelativePaths.empty()) {
-    const string &unresolvedHeader = *pendingIncludeRelativePaths.begin();
-    const ExactIncludedHeaderEdge edge = requireExactIncludedHeaderEdge(
-        unresolvedHeader, unparseSourceFileMap, "unparse-output");
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[header-output-graph]: header=%s parent=%s "
-            "has no resolved output; every included header requires a "
-            "complete path to one CLI root\n",
-            unresolvedHeader.c_str(), edge.parentFileName.c_str());
-    ROSE_ABORT();
-  }
+  const auto planFiles = [&](const set<string> &files,
+                             map<string, string> &outputs,
+                             const char *operation) {
+    // A basename has no include-edge provenance, so it is valid only for a file
+    // named explicitly on the command line. Every included header is placed
+    // from its exact frontend-owned include edge below.
+    set<string> pending;
+    for (const string &file : files) {
+      if (isInputFile(file))
+        recordOutput(outputs, file,
+                     projectInputRelativeOutputPath(projectNode, file));
+      else
+        pending.insert(file);
+    }
+    for (bool placed = true; placed;) {
+      placed = false;
+      for (auto file = pending.begin(); file != pending.end();) {
+        const ExactIncludedHeaderEdge edge = requireExactIncludedHeaderEdge(
+            *file, unparseSourceFileMap, operation);
+        string parentOutput = plannedOutput(edge.parentFileName);
+        if (parentOutput.empty() && isInputFile(edge.parentFileName))
+          parentOutput =
+              projectInputRelativeOutputPath(projectNode, edge.parentFileName);
+        if (parentOutput.empty()) {
+          ++file;
+          continue;
+        }
+        string directory = Rose::getPathFromFileName(parentOutput);
+        if (directory == ".")
+          directory.clear();
+        recordOutput(outputs, *file,
+                     makeRelativeOutputPath(directory, edge.includeSpelling));
+        file = pending.erase(file);
+        placed = true;
+      }
+    }
+    if (!pending.empty()) {
+      const ExactIncludedHeaderEdge edge = requireExactIncludedHeaderEdge(
+          *pending.begin(), unparseSourceFileMap, operation);
+      fprintf(stderr,
+              "REX_UNPARSE_INVARIANT[header-output-graph]: operation=%s "
+              "header=%s parent=%s has no resolved output; every included "
+              "header requires a complete path to one CLI root\n",
+              operation, pending.begin()->c_str(), edge.parentFileName.c_str());
+      ROSE_ABORT();
+    }
+  };
+  planFiles(filesToUnparse, unparseMap, "unparse-output");
+  for (const auto &entry : unparseMap)
+    unparsePaths.insert(entry.second);
+  planFiles(filesToCopy, copyMap, "copy-output");
 }
 
 void IncludedFilesUnparser::collectNotUnparsedPreprocessingInfos(
@@ -2371,7 +2310,7 @@ void IncludedFilesUnparser::collectAdditionalFilesToUnparse() {
   }
 
   // Every included output is positioned relative to its exact canonical
-  // parent. Select that complete parent chain now; otherwise populateUnparseMap
+  // parent. Select that complete parent chain now; otherwise planOutputPaths
   // would receive a well-formed child without the output context required to
   // place it. Preprocessing records can describe additional lexical include
   // occurrences, but they are not a substitute for this structural edge.

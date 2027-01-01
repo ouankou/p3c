@@ -154,6 +154,9 @@ public:
   const TokenUnparseFrontierFileContext &
   tokenUnparseFrontier(SgSourceFile *sourceFile) const;
   const TokenUnparseFrontierContext &tokenUnparseContext() const;
+  // The tokens that get another text in this invocation
+  const std::map<int, std::string> &
+  plannedTokenTexts(SgSourceFile *sourceFile) const;
   SgAuxiliaryDeclarationList *
   requireExactAuxiliaryDeclarationOwner(SgNode *node, const char *contract);
   void requireExactStatementChild(SgNode *parent, SgStatement *statement,

@@ -326,26 +326,26 @@ int main(int argc, char **argv) {
   } else if (mode == "copied-missing-associated-include" ||
              mode == "copied-unresolved-parent-output") {
     fixture.leafDeclaration->set_isModified(true);
-    IncludedFilesUnparser planner(fixture.project);
-    planner.figureOutWhichFilesToUnparse();
     const std::string normalizedCopy =
         FileHelper::normalizePathIfPossible(fixture.copyPath.string());
-    if (planner.getFilesToCopy().count(normalizedCopy) != 1)
+    IncludedFilesUnparser valid(fixture.project);
+    valid.figureOutWhichFilesToUnparse();
+    if (valid.getFilesToCopy().count(normalizedCopy) != 1 ||
+        valid.getCopiedFileOutputPath(normalizedCopy).empty())
       return 7;
 
     if (mode == "copied-missing-associated-include") {
       fixture.copySource->set_associated_include_file(nullptr);
-      planner.getCopiedFileOutputPath(normalizedCopy);
-      return 0;
+    } else {
+      SgIncludeFile *orphanParent = new SgIncludeFile(
+          (fixture.inputDirectory / "copy_orphan.hpp").string());
+      orphanParent->set_filename(
+          (fixture.inputDirectory / "copy_orphan.hpp").string());
+      orphanParent->get_include_file_list().push_back(fixture.copyInclude);
+      fixture.copyInclude->set_parent_include_file(orphanParent);
     }
-
-    SgIncludeFile *orphanParent = new SgIncludeFile(
-        (fixture.inputDirectory / "copy_orphan.hpp").string());
-    orphanParent->set_filename(
-        (fixture.inputDirectory / "copy_orphan.hpp").string());
-    orphanParent->get_include_file_list().push_back(fixture.copyInclude);
-    fixture.copyInclude->set_parent_include_file(orphanParent);
-    planner.getCopiedFileOutputPath(normalizedCopy);
+    IncludedFilesUnparser planner(fixture.project);
+    planner.figureOutWhichFilesToUnparse();
     return 0;
   } else {
     return 6;

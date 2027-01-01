@@ -3868,40 +3868,8 @@ SgFile::buildCompilerCommandLineOptions(vector<string> &argv, int fileNameIndex,
       }
     }
 
-    // DQ (10/10/2020): Find the first include.
-    string firstInclude;
-    bool foundFirstInclude = false;
-    std::vector<string>::iterator positionForIncludes = argcArgvList.begin();
-    size_t i = 0;
-    while (foundFirstInclude == false && i < argcArgvList.size()) {
-      size_t length = argcArgvList[i].size();
-      // look only for -I include directories (directories where
-      // #include<filename> will be found)
-      if ((foundFirstInclude == false) && (length > 2) &&
-          (argcArgvList[i][0] == '-') && (argcArgvList[i][1] == 'I')) {
-        firstInclude = argcArgvList[i];
-        foundFirstInclude = true;
-      }
-
-      positionForIncludes++;
-      i++;
-    }
-
-    // If the first include is the same as the first entry in the extra include
-    // list then remove the first entry in the extra include list (it was added
-    // previously).
-    if (project->get_extraIncludeDirectorySpecifierBeforeList().size() > 0) {
-      if (firstInclude ==
-          project->get_extraIncludeDirectorySpecifierBeforeList()[0]) {
-        project->get_extraIncludeDirectorySpecifierBeforeList().erase(
-            project->get_extraIncludeDirectorySpecifierBeforeList().begin());
-      }
-    }
-
-    // Header-unparse extra directories must participate in quote-include lookup
-    // without changing normal angle-include precedence. Add -iquote entries for
-    // the generated directories, then keep the existing -I entries available as
-    // fallback include roots.
+    // The program finds the generated headers first: in front of all other
+    // directories for "x.h", and in front of the directories for <x.h>.
     Rose_STL_Container<string> expandedExtraIncludeDirectorySpecifierBeforeList;
     for (size_t includePathIndex = 0;
          includePathIndex <
@@ -3921,13 +3889,12 @@ SgFile::buildCompilerCommandLineOptions(vector<string> &argv, int fileNameIndex,
         project->get_extraIncludeDirectorySpecifierBeforeList().end());
 
     argcArgvList.insert(
-        positionForIncludes,
+        argcArgvList.begin(),
         expandedExtraIncludeDirectorySpecifierBeforeList.begin(),
         expandedExtraIncludeDirectorySpecifierBeforeList.end());
 
-    positionForIncludes = argcArgvList.end();
     argcArgvList.insert(
-        positionForIncludes,
+        argcArgvList.end(),
         project->get_extraIncludeDirectorySpecifierAfterList().begin(),
         project->get_extraIncludeDirectorySpecifierAfterList().end());
   }
