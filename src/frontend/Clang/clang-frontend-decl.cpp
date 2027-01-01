@@ -1813,13 +1813,6 @@ AssignmentInitializerLexicalSurface computeAssignmentInitializerLexicalSurface(
               e_assignment_initializer_source_include_operand_expansion};
 }
 
-SgExpression *buildIntegralTemplateDefaultExpr(const llvm::APSInt &value,
-                                               SgType *type) {
-  SgValueExp *literal = buildIntegralTemplateArgExpr(value, type);
-  SageBuilder::initializeSemanticExpressionSourceProvenance(literal);
-  return literal;
-}
-
 clang::FunctionTemplateDecl *
 findOwningFunctionTemplateDecl(clang::FunctionDecl *function_decl) {
 
@@ -23114,10 +23107,8 @@ SgTemplateParameter *ClangToSageTranslator::translateTemplateParameterImpl(
         break;
       }
       case clang::TemplateArgument::Integral: {
-        const llvm::APSInt &value = default_arg.getAsIntegral();
-        SgType *int_type =
-            buildTypeFromQualifiedType(default_arg.getIntegralType());
-        sg_default_expr = buildIntegralTemplateDefaultExpr(value, int_type);
+        sg_default_expr = buildIntegralConstant(default_arg.getAsIntegral(),
+                                                default_arg.getIntegralType());
         break;
       }
       default:
