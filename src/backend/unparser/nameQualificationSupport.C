@@ -12814,6 +12814,57 @@ void NameQualificationTraversal::nameQualificationTypeSupport(
   }
 }
 
+// The class whose member a name means that is looked up in the given class, or
+// null if there is none or if members of several bases have the name
+static SgClassDefinition *classOfMember(SgClassDefinition *definition,
+                                        const SgName &name) {
+  for (SgSymbol *symbol = definition->lookup_symbol(name); symbol != nullptr;
+       symbol = definition->next_any_symbol())
+    if (isSgAliasSymbol(symbol) == nullptr)
+      return definition;
+  SgClassDefinition *found = nullptr;
+  for (SgBaseClass *base : definition->get_inheritances()) {
+    SgClassDeclaration *declaration = base->get_base_class();
+    declaration =
+        declaration != nullptr
+            ? isSgClassDeclaration(declaration->get_definingDeclaration())
+            : nullptr;
+    if (declaration == nullptr)
+      continue;
+    SgClassDefinition *member =
+        classOfMember(declaration->get_definition(), name);
+    if (member != nullptr && found != nullptr && member != found)
+      return nullptr;
+    if (member != nullptr)
+      found = member;
+  }
+  return found;
+}
+
+// Behind an object, as in `object.member`, a name is looked up in the object's
+// class.  It needs a qualifier only if that finds another member.
+static bool isFoundInObject(SgExpression *reference, SgScopeStatement *owner,
+                            const SgName &name) {
+  auto *access = isSgBinaryOp(reference->get_parent());
+  auto *member_class = isSgClassDefinition(owner);
+  if (member_class == nullptr ||
+      (isSgDotExp(access) == nullptr && isSgArrowExp(access) == nullptr) ||
+      access->get_rhs_operand() != reference)
+    return false;
+  SgClassType *type = Rose::AST::resolvedClassType(
+      access->get_lhs_operand()->get_type(), /*strip_indirection=*/true);
+  if (type == nullptr)
+    return false;
+  auto *declaration =
+      isSgClassDeclaration(type->get_declaration()->get_definingDeclaration());
+  if (declaration == nullptr)
+    return false;
+  SgClassDefinition *found = classOfMember(declaration->get_definition(), name);
+  return found != nullptr &&
+         found->get_declaration()->get_firstNondefiningDeclaration() ==
+             member_class->get_declaration()->get_firstNondefiningDeclaration();
+}
+
 NameQualificationInheritedAttribute
 NameQualificationTraversal::evaluateInheritedAttribute(
     SgNode *n, NameQualificationInheritedAttribute inheritedAttribute) {
@@ -15193,6 +15244,11 @@ NameQualificationTraversal::evaluateInheritedAttribute(
         SageInterface::isMemberFunctionMemberReference(memberFunctionRefExp);
     bool isAddressTaken = SageInterface::isAddressTaken(memberFunctionRefExp);
 
+    // All other references are written without a qualifier, as in
+    // `object.function()`.
+    const bool hasQualifier =
+        isAddressTaken || memberFunctionRefExp->get_need_qualifier();
+
     if (isMemberFunctionMemberReference == true && isAddressTaken == true) {
       nameQualificationInducedFromPointerMemberType = true;
     } else {
@@ -15216,9 +15272,12 @@ NameQualificationTraversal::evaluateInheritedAttribute(
           ASSERT_not_null(currentScope);
 
           const int amountOfNameQualificationRequired =
-              nameQualificationDepthOfParent(memberFunctionDeclaration,
-                                             currentScope, currentStatement) +
-              1;
+              hasQualifier
+                  ? nameQualificationDepthOfParent(memberFunctionDeclaration,
+                                                   currentScope,
+                                                   currentStatement) +
+                        1
+                  : 0;
           setNameQualification(memberFunctionRefExp, memberFunctionDeclaration,
                                amountOfNameQualificationRequired);
         } else {
@@ -15267,8 +15326,11 @@ NameQualificationTraversal::evaluateInheritedAttribute(
             ROSE_ABORT();
           }
 
-          int amountOfNameQualificationRequired = nameQualificationDepth(
-              memberFunctionDeclaration, currentScope, currentStatement);
+          const int amountOfNameQualificationRequired =
+              hasQualifier
+                  ? nameQualificationDepth(memberFunctionDeclaration,
+                                           currentScope, currentStatement)
+                  : 0;
 
           setNameQualification(memberFunctionRefExp, memberFunctionDeclaration,
                                amountOfNameQualificationRequired);
@@ -15301,13 +15363,15 @@ NameQualificationTraversal::evaluateInheritedAttribute(
         SgScopeStatement *currentScope = currentStatement->get_scope();
         ASSERT_not_null(currentScope);
 
-        int amountOfNameQualificationRequired = nameQualificationDepth(
-            memberFunctionDeclaration, currentScope, currentStatement);
+        int amountOfNameQualificationRequired =
+            hasQualifier
+                ? nameQualificationDepth(memberFunctionDeclaration,
+                                         currentScope, currentStatement)
+                : 0;
 
         // A call of a virtual function needs the name of its class to call
         // exactly this function.
-        if (isAddressTaken == false &&
-            memberFunctionRefExp->get_need_qualifier() == true)
+        if (isAddressTaken == false && hasQualifier)
           amountOfNameQualificationRequired =
               nameQualificationDepthOfParent(memberFunctionDeclaration,
                                              currentScope, currentStatement) +
@@ -16008,16 +16072,14 @@ NameQualificationTraversal::evaluateInheritedAttribute(
           }
         }
         if (variableDeclaration != NULL) {
-          // DQ (12/21/2015): When this is a data member of a class/struct then
-          // we are consistatnly overqualifying the SgVarRefExp because we are
-          // not considering the case of a variable of type class that is being
-          // used with the SgArrowExp or SgDotExp which would not require the
-          // name qualification.  The only case where we would still need the
-          // name qualification is the relatively rare case of multiple
-          // inheritance (which must be detected separately).
-
-          int amountOfNameQualificationRequired = nameQualificationDepth(
-              variableDeclaration, currentScope, currentStatement);
+          const bool isMemberOfObject =
+              isFoundInObject(varRefExp, initializedName->get_scope(),
+                              initializedName->get_name());
+          int amountOfNameQualificationRequired =
+              isMemberOfObject
+                  ? 0
+                  : nameQualificationDepth(variableDeclaration, currentScope,
+                                           currentStatement);
 
           // DQ (2/7/2019): Add an extra level of name qualification if this is
           // pointer-to-member type induced.
@@ -16040,7 +16102,7 @@ NameQualificationTraversal::evaluateInheritedAttribute(
 
           int numberOfAliasSymbols = currentScope->count_alias_symbol(name);
 
-          if (numberOfAliasSymbols > 1 &&
+          if (numberOfAliasSymbols > 1 && !isMemberOfObject &&
               amountOfNameQualificationRequired == 0) {
             fprintf(stderr,
                     "REX_UNPARSE_INVARIANT[ambiguous-variable-alias]: "
@@ -16190,6 +16252,8 @@ NameQualificationTraversal::evaluateInheritedAttribute(
         currentEnum->get_firstNondefiningDeclaration() ==
             enumDeclaration->get_firstNondefiningDeclaration()) {
       // The enumerators ahead of this one hide the names around the enum.
+      amountOfNameQualificationRequired = 0;
+    } else if (isFoundInObject(enumVal, enumDeclarationScope, enumValName)) {
       amountOfNameQualificationRequired = 0;
     } else if (amountOfNameQualificationRequired == 0 &&
                symbolFromParents != NULL &&

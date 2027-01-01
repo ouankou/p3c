@@ -9645,6 +9645,7 @@ foreach(_source
   rex_frontend_nested_member_specializations
   rex_frontend_noexcept_calls
   rex_frontend_noexcept_operators
+  rex_frontend_object_members
   rex_frontend_open_arrays
   rex_frontend_overloaded_names
   rex_frontend_parameter_keywords
