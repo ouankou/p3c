@@ -76,7 +76,7 @@ jobs:
         # Stable name-hash shards keep the complete MemCheck selection below
         # GitHub's six-hour job limit. Dependencies and fixtures are added after
         # sharding, so support tests may repeat across shards.
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 
     defaults:
       run:
@@ -130,6 +130,7 @@ jobs:
           -DCMAKE_CXX_STANDARD=17 \
           -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
           -DREX_EXTENDED_TEST_TIMEOUTS=ON \
+          -DREX_TEST_TIMEOUT_SCALE=12 \
           -DWITH-VALGRIND=/usr
 
     - name: Build
@@ -156,7 +157,7 @@ jobs:
           --include-regex "astInterface|testQuery|rex|Cxx_tests_test_multiple_files_2" \
           --exclude-label death \
           --shard-index "${{ matrix.shard }}" \
-          --shard-count 8 \
+          --shard-count 12 \
           --jobs "${CTEST_JOBS}" \
           --memcheck \
           --timeout 19800 \
@@ -166,7 +167,7 @@ jobs:
       if: ${{ always() && !env.ACT }}
       uses: actions/upload-artifact@v7
       with:
-        name: memcheck-logs-${{ matrix.shard }}-of-8
+        name: memcheck-logs-${{ matrix.shard }}-of-12
         path: |
           ctest-memcheck.log
           memcheck-symbols.json
@@ -206,6 +207,7 @@ jobs:
           -DCMAKE_CXX_STANDARD=17 \
           -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
           -DENABLE-SANITIZER=ON \
+          -DREX_TEST_TIMEOUT_SCALE=4 \
           -DROSE_SANITIZERS="address;leak;undefined"
 
     - name: Build with sanitizers

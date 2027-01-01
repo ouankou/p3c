@@ -164,7 +164,7 @@ clean runs and show-only inventories remain usable. The hook does not change
 test expectations, selections, or suppressions.
 
 The weekly workflow runs the reviewed `astInterface|testQuery|rex` MemCheck
-selection in eight shards.  Before executing a shard,
+selection in twelve shards.  Before executing a shard,
 `scripts/run_ctest_name_set.py` expands it to the transitive CTest `DEPENDS`
 and fixture closure.  A producer can therefore never land in a different job
 from its selected consumer.  Required support tests may execute in more than
@@ -176,9 +176,10 @@ GitHub enforced its six-hour limit. Registration-index residues are not used:
 regularly generated test families occupy equally spaced index blocks and can
 therefore cluster their most expensive variants in a single job. Stable name
 hashing makes shard membership independent of CMake registration order. The
-eight-way split preserves all direct coverage while keeping each independent
-job below that hard ceiling, including the measured parser-heavy tests that
-need more than three hours under Valgrind.
+split preserves all direct coverage while keeping each independent job below
+that hard ceiling.  With eight shards, two of them took about 21 hours of CPU
+time on 2027-01-01, nearly as much as four processors can do in six hours, and
+one of these did not finish.
 Each shard is capped at eight build and MemCheck workers.  Hosted runners
 currently provide fewer CPUs, while the cap prevents large local `act`
 matrices from multiplying host concurrency once per container.
@@ -238,6 +239,11 @@ freeing the dispatch buffers of the others, and nothing frees the list of teams
 with `KMP_HOT_TEAMS_MAX_LEVEL=0`, so the runtime keeps no teams.  A suppression
 would have to name `___kmp_allocate`, which the tasks of lowered code need, too,
 and would hide tasks that never start.
+
+CTest's `TIMEOUT` property of a test replaces the limit from the command line.
+The weekly jobs therefore configure `REX_TEST_TIMEOUT_SCALE`, which multiplies
+the limits that are meant for native runs, by 12 for Memcheck and by 4 for
+sanitizers.
 
 Executable-script tests are also kept inside the instrumentation boundary.
 The wrapper resolves a valid shebang to its real interpreter before starting
