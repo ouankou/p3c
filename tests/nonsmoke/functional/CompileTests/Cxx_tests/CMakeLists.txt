@@ -9598,6 +9598,7 @@ foreach(_source
   rex_frontend_declaration_directives
   rex_frontend_decltype_bases
   rex_frontend_decltype_constants
+  rex_frontend_decltype_qualifiers
   rex_frontend_decltype_specifiers
   rex_frontend_deduced_types
   rex_frontend_dependent_alias_parameters

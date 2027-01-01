@@ -3014,7 +3014,7 @@ static void preserveExplicitTypedefBaseQualifier(
             static_cast<void *>(decl));
     ROSE_ABORT();
   }
-  const SourceQualification source_qualification =
+  SourceQualification source_qualification =
       sourceQualificationFromNestedNameSpecifierLoc(
           qualifier_loc, compiler_instance, "typedef-base-type");
   if (!sourceQualificationMatchesSemanticIdentity(
@@ -3034,7 +3034,9 @@ static void preserveExplicitTypedefBaseQualifier(
   decl->set_global_qualification_required_for_base_type(
       nestedNameSpecifierHasGlobal(qualifier));
   if (sourceQualificationIsSemanticMacroFragment(source_qualification)) {
-    return;
+    if (!hasDecltype(qualifier))
+      return;
+    source_qualification = expandedQualification(qualifier, compiler_instance);
   }
   preserveSourceBaseTypeQualification(decl, source_qualification,
                                       "typedef-base-type");
@@ -3373,7 +3375,7 @@ static void preserveExplicitInitializedNameTypeQualifier(
   const bool has_explicit_global_qualifier =
       nestedNameSpecifierLocHasExplicitGlobal(qualifier_loc);
 
-  const SourceQualification source_qualification =
+  SourceQualification source_qualification =
       sourceQualificationFromNestedNameSpecifierLoc(
           qualifier_loc, compiler_instance, "initialized-name-type");
   if (!sourceQualificationMatchesSemanticIdentity(
@@ -3391,7 +3393,9 @@ static void preserveExplicitInitializedNameTypeQualifier(
   init_name->set_global_qualification_required_for_type(
       has_explicit_global_qualifier);
   if (sourceQualificationIsSemanticMacroFragment(source_qualification)) {
-    return;
+    if (!hasDecltype(qualifier))
+      return;
+    source_qualification = expandedQualification(qualifier, compiler_instance);
   }
   preserveSourceTypeQualification(init_name, source_qualification,
                                   "initialized-name-type");
@@ -3492,7 +3496,10 @@ static void preserveExplicitFunctionReturnTypeQualifierImpl(
             source_return_type->class_name().c_str());
     ROSE_ABORT();
   }
-  if (qualifier_has_type_component && typed_nonreal_qualification) {
+  const bool has_decltype =
+      qualifier_loc && hasDecltype(qualifier_loc.getNestedNameSpecifier());
+  if (qualifier_has_type_component && !has_decltype &&
+      typed_nonreal_qualification) {
     // The exact TypeLoc-built SgNonrealType owns the qualifier as a typed
     // declaration-scope chain. Publishing the same component as source text on
     // the function would bypass typed template-argument emission and make
@@ -3504,7 +3511,10 @@ static void preserveExplicitFunctionReturnTypeQualifierImpl(
   }
 
   if (sourceQualificationIsSemanticMacroFragment(source_qualification)) {
-    return;
+    if (!has_decltype)
+      return;
+    source_qualification = expandedQualification(
+        qualifier_loc.getNestedNameSpecifier(), compiler_instance);
   }
   preserveSourceReturnTypeQualification(function, source_qualification,
                                         "function-return-type");
