@@ -907,10 +907,23 @@ static bool isExactCArrayParameterDecay(SgType *source_type,
          source_array->get_base_type() == parameter_pointer->get_base_type();
 }
 
+// What a dependent name is a member of, if it has a qualifier
+static SgNonrealDecl *qualifierOf(const SgNonrealDecl *name) {
+  auto *scope = isSgDeclarationScope(name->get_scope());
+  return isSgNonrealDecl(scope != nullptr
+                             ? SageBuilder::getDeclarationScopeOwner(scope)
+                             : nullptr);
+}
+
 static void collectTypes(SgType *type, std::set<SgType *> &types) {
-  if (type != nullptr && types.insert(type).second)
-    for (SgType *inner : type->getInternalTypes())
-      collectTypes(inner, types);
+  if (type == nullptr || !types.insert(type).second)
+    return;
+  for (SgType *inner : type->getInternalTypes())
+    collectTypes(inner, types);
+  if (auto *name = isSgNonrealType(type))
+    if (SgNonrealDecl *qualifier =
+            qualifierOf(isSgNonrealDecl(name->get_declaration())))
+      collectTypes(qualifier->get_type(), types);
 }
 
 // The types in the region and those of the variables that it captures
@@ -2217,6 +2230,84 @@ static void bindRenamedParameters(const std::set<SgType *> &types,
   }
 }
 
+// Do the bindings replace a type in this argument?
+static bool isReplaced(const SgTemplateArgument *argument,
+                       const SgCopyHelp &type_bindings) {
+  std::set<SgType *> types;
+  for (SgType *type : {argument->get_type(), argument->get_sourceSpelledType()})
+    collectTypes(type, types);
+  if (SgExpression *value = argument->get_expression())
+    for (SgNode *node : ASTtools::writtenNodes(value))
+      for (const auto &member : node->returnDataMemberPointers())
+        collectTypes(isSgType(member.first), types);
+  const auto &bound = type_bindings.get_copiedNodeMap();
+  return std::any_of(types.begin(), types.end(), [&bound](SgType *type) {
+    const auto found = bound.find(type);
+    return found != bound.end() && found->second != type;
+  });
+}
+
+static void forgetQualifier(SgTemplateArgument *argument) {
+  argument->set_source_type_qualification_present(false);
+  argument->set_source_type_global_qualification(false);
+  argument->get_source_type_qualification_tokens().clear();
+}
+
+// Binds a name such as `box<item>::row` to one with other template arguments if
+// the bindings replace a type in them.  `done` are the names that were looked
+// at before.
+static SgNonrealDecl *bindArguments(SgNonrealDecl *name,
+                                    SgCopyHelp &type_bindings,
+                                    std::set<SgNonrealDecl *> &done) {
+  const auto &bound = type_bindings.get_copiedNodeMap();
+  if (const auto found = bound.find(name->get_type()); found != bound.end()) {
+    auto *other = isSgNonrealType(found->second);
+    return other != nullptr ? isSgNonrealDecl(other->get_declaration())
+                            : nullptr;
+  }
+  if (!done.insert(name).second)
+    return nullptr;
+  const SgTemplateArgumentPtrList &written = name->get_tpl_args();
+  for (const SgTemplateArgument *argument : written) {
+    std::set<SgType *> types;
+    for (SgType *type :
+         {argument->get_type(), argument->get_sourceSpelledType()})
+      collectTypes(type, types);
+    for (SgType *type : types)
+      if (auto *use = isSgNonrealType(type))
+        bindArguments(isSgNonrealDecl(use->get_declaration()), type_bindings,
+                      done);
+  }
+  SgNonrealDecl *qualifier = qualifierOf(name);
+  if (qualifier != nullptr)
+    qualifier = bindArguments(qualifier, type_bindings, done);
+  if (qualifier == nullptr &&
+      std::none_of(written.begin(), written.end(),
+                   [&](const SgTemplateArgument *argument) {
+                     return isReplaced(argument, type_bindings);
+                   }))
+    return nullptr;
+  SgTemplateArgumentPtrList arguments;
+  for (const SgTemplateArgument *argument : written) {
+    SgTemplateArgument *copy = SageInterface::deepCopy(argument);
+    SageInterface::removeSourcePositions(copy);
+    Outliner::projectTypes(copy, type_bindings);
+    if (isReplaced(argument, type_bindings))
+      forgetQualifier(copy);
+    arguments.push_back(copy);
+  }
+  SgNonrealType *result = SageBuilder::buildSemanticNonrealType(
+      name->get_name(),
+      qualifier != nullptr ? qualifier->get_nonreal_decl_scope()
+                           : name->get_scope(),
+      arguments.empty() ? nullptr : &arguments,
+      name->get_templateDeclaration());
+  auto *declaration = isSgNonrealDecl(result->get_declaration());
+  declaration->set_has_template_keyword(name->get_has_template_keyword());
+  type_bindings.insertCopiedNodePair(name->get_type(), result);
+  return declaration;
+}
+
 // All types that a region uses, with those that `decltype` and `typeof` stand
 // for
 static std::set<SgType *>
@@ -2241,6 +2332,11 @@ void Outliner::bindMemberTypes(SgBasicBlock *source_body,
               Outliner::buildDependentName(named->get_declaration(), user))
         type_bindings.insertCopiedNodePair(type, outside->get_type());
   bindRenamedParameters(types, user, type_bindings);
+  std::set<SgNonrealDecl *> done;
+  for (SgType *type : types)
+    if (auto *use = isSgNonrealType(type))
+      bindArguments(isSgNonrealDecl(use->get_declaration()), type_bindings,
+                    done);
 }
 
 void Outliner::bindArrayBounds(SgBasicBlock *region,
@@ -3818,6 +3914,22 @@ private:
   SgCopyHelp &bindings;
 };
 
+// What a function returns has a new name in the outlined code.
+static void renameReturnType(SgFunctionDeclaration *function) {
+  auto *name = isSgNonrealType(function->get_orig_return_type()->stripType(
+      SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_REFERENCE_TYPE |
+      SgType::STRIP_RVALUE_REFERENCE_TYPE | SgType::STRIP_POINTER_TYPE));
+  if (name == nullptr)
+    return;
+  Outliner::forgetWrittenSignature(function);
+  // The member of a dependent class needs a keyword.
+  if (qualifierOf(isSgNonrealDecl(name->get_declaration())) != nullptr) {
+    function->set_source_return_type_elaboration_kind(
+        SgFunctionDeclaration::e_source_return_type_elaboration_typename);
+    function->set_type_elaboration_required_for_return_type(true);
+  }
+}
+
 void Outliner::projectTypes(SgNode *root, SgCopyHelp &bindings) {
   OutliningTypeEdgeProjector project(bindings);
   const auto &types = bindings.get_copiedNodeMap();
@@ -3844,6 +3956,8 @@ void Outliner::projectTypes(SgNode *root, SgCopyHelp &bindings) {
           constructor != nullptr && constructor->get_declaration() == nullptr &&
           constructor->get_class_decl() == nullptr)
         constructor->set_associated_class_unknown(true);
+      if (auto *function = isSgFunctionDeclaration(node))
+        renameReturnType(function);
     }
     if (SgFunctionParameterList *parameters = ASTtools::writtenParameters(node))
       projectTypes(parameters, bindings);
@@ -4073,13 +4187,11 @@ void Outliner::forgetWrittenNames(SgNode *root) {
   WrittenTypeResolver resolve_types;
   auto forgetArguments =
       [&resolve_types](const SgTemplateArgumentPtrList &arguments) {
-        for (SgTemplateArgument *argument : arguments) {
-          if (argument->get_source_type_global_qualification())
-            continue;
-          argument->set_source_type_qualification_present(false);
-          argument->get_source_type_qualification_tokens().clear();
-          argument->processDataMemberReferenceToPointers(&resolve_types);
-        }
+        for (SgTemplateArgument *argument : arguments)
+          if (!argument->get_source_type_global_qualification()) {
+            forgetQualifier(argument);
+            argument->processDataMemberReferenceToPointers(&resolve_types);
+          }
       };
   std::set<SgType *> types;
   for (SgNode *node : ASTtools::writtenNodes(root)) {
@@ -4121,6 +4233,12 @@ void Outliner::forgetWrittenNames(SgNode *root) {
     forgetTypeName(isSgCastExp(node));
     forgetTypeName(isSgConstructorInitializer(node));
     forgetTypeName(isSgNewExp(node));
+    if (auto *size = isSgSizeOfOp(node))
+      size->set_source_type_elaboration_kind(
+          SgNonrealDecl::e_source_elaboration_unspecified);
+    if (auto *alignment = isSgAlignOfOp(node))
+      alignment->set_source_type_elaboration_kind(
+          SgNonrealDecl::e_source_elaboration_unspecified);
     if (auto *variable = isSgInitializedName(node)) {
       variable->set_source_type_qualification_present(false);
       variable->set_source_type_global_qualification(false);
@@ -4167,6 +4285,8 @@ void Outliner::forgetWrittenNames(SgNode *root) {
         isSgNonrealDecl(named != nullptr ? named->get_declaration() : nullptr);
     if (use != nullptr)
       forgetArguments(use->get_tpl_args());
+    if (auto *function = isSgFunctionType(type))
+      forgetParameterNames(function);
   }
 }
 

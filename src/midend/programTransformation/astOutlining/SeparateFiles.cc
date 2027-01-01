@@ -280,7 +280,9 @@ bool isGenerated(const SgDeclarationStatement *declaration) {
          isSgTemplateClassDeclaration(declaration) == nullptr;
 }
 
-void retireOutlinedFunctionSyntaxType(SgFunctionDeclaration *function) {
+} // namespace
+
+void Outliner::forgetWrittenSignature(SgFunctionDeclaration *function) {
   if (function == NULL || function->get_type_syntax() == NULL) {
     return;
   }
@@ -327,8 +329,6 @@ void retireOutlinedFunctionSyntaxType(SgFunctionDeclaration *function) {
     ROSE_ABORT();
   }
 }
-
-} // namespace
 
 bool Outliner::hasDeducedReturnType(SgFunctionDeclaration *function) {
   SgFunctionType *written = function->get_type_syntax();
@@ -624,7 +624,7 @@ void Outliner::removeOutlinedFunctions(
   removeInstancesFor(scope, functions);
   for (SgFunctionDeclaration *function : functions) {
     Outliner::forgetCaptures(function);
-    retireOutlinedFunctionSyntaxType(function);
+    forgetWrittenSignature(function);
     SageInterface::discardAST(function);
   }
 }
