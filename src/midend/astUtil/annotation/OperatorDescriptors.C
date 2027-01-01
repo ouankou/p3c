@@ -245,7 +245,8 @@ OperatorDeclaration::OperatorDeclaration(AstInterface &fa, AstNodePtr op_ast,
   AstNodePtr dependent_callee;
   const bool is_function_call = fa.IsFunctionCall(op_ast, &dependent_callee);
   if (is_function_call &&
-      isSgNonrealRefExp(dependent_callee.get_ptr()) != nullptr) {
+      (isSgNonrealRefExp(dependent_callee.get_ptr()) != nullptr ||
+       AstInterfaceImpl::IsDependentCall(op_ast.get_ptr()))) {
     has_concrete_signature_ = false;
     argp->clear();
     return;

@@ -3393,25 +3393,44 @@ std::optional<SgNode *> AstInterfaceImpl::ObjectOfCall(SgNode *callee) {
   return std::nullopt;
 }
 
+// The call that an expression statement or an initializer consists of
+static SgNode *callIn(SgNode *node) {
+  while (true) {
+    if (auto *statement = isSgExprStatement(node))
+      node = statement->get_expression();
+    else if (auto *initializer = isSgAssignInitializer(node))
+      node = initializer->get_operand();
+    else
+      return node;
+  }
+}
+
+bool AstInterfaceImpl::IsConstructorCall(SgNode *call) {
+  return isSgConstructorInitializer(callIn(call)) != nullptr;
+}
+
+bool AstInterfaceImpl::IsDependentCall(SgNode *call) {
+  SgNode *callee = nullptr;
+  if (IsConstructorCall(call) || !IsFunctionCall(call, &callee, nullptr))
+    return false;
+  auto *expression = isSgExpression(callee);
+  ROSE_ASSERT(expression != nullptr);
+  return isSgFunctionType(Rose::AST::calledType(expression->get_type())) ==
+         nullptr;
+}
+
 // Arguments are expressions or inherited fixed-parameter identities. The
 // returned constructor retains its typed forwarding and variadic context.
 bool AstInterfaceImpl::IsFunctionCall(SgNode *s, SgNode **func,
                                       AstNodeList *args) {
-  if (s == nullptr) {
+  SgNode *exp = callIn(s);
+  if (exp == nullptr)
     return false;
-  }
-  SgNode *exp = s;
   SgNode *f = 0;
   SgExprListExp *argexp = 0;
   SgFunctionParameterList *incoming = nullptr;
 
   switch (exp->variantT()) {
-  case V_SgExprStatement:
-    exp = isSgExprStatement(exp)->get_expression();
-    return IsFunctionCall(exp, func, args);
-  case V_SgAssignInitializer:
-    exp = isSgAssignInitializer(exp)->get_operand();
-    return IsFunctionCall(exp, func, args);
   case V_SgFunctionCallExp: {
     SgFunctionCallExp *fs = isSgFunctionCallExp(exp);
     f = fs->get_function();
@@ -3559,7 +3578,8 @@ bool AstInterface::IsFunctionCall(const AstNodePtr &_s, AstNodePtr *fname,
     if (paramtypes == 0)
       paramtypes = &PTlist;
     SgFunctionType *ftype = nullptr;
-    if (SgConstructorInitializer *ctor_init = isSgConstructorInitializer(f)) {
+    if (AstInterfaceImpl::IsConstructorCall(s.get_ptr())) {
+      auto *ctor_init = isSgConstructorInitializer(f);
       SgFunctionDeclaration *decl = ctor_init->get_declaration();
       if (decl == nullptr) {
         MLOG_ERROR_C("astInterface",
