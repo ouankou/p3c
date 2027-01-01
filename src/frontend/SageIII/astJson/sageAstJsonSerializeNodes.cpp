@@ -404,8 +404,6 @@ void writeJson(std::ostream &out, SgNode *root, Checkpoint checkpoint,
   CollectionBoundaryGuard boundary(
       file != nullptr ? file : isSgSourceFile(root), project_files);
   SubtreeBoundaryGuard subtreeBoundary(root != file ? root : nullptr);
-  FullTypeSerializationIdentityGuard full_type_identity_guard;
-  PointerMemberTypeSerializationIdentityGuard type_identity_guard;
   std::vector<SgNode *> nodes =
       collectNodes(project_files != nullptr ? project_files : root);
   std::unordered_map<const SgNode *, uint64_t> ids;
@@ -455,8 +453,15 @@ void writeJson(std::ostream &out, SgNode *root, Checkpoint checkpoint,
   writeMetadataJson(out, file, checkpoint);
   indent(out, 2);
   out << jsonString("nodes") << ": [\n";
-  for (size_t i = 0; i < nodes.size(); ++i) {
-    writeNodeJson(out, nodes[i], ids, i + 1 != nodes.size());
+  // From here on the AST is only read.
+  assignTypeJsonIdentities();
+  {
+    const SgNode::ReadOnlyScope read_only;
+    TypeIdentities identities(true);
+    const TypeIdentityScope scope(identities);
+    for (size_t i = 0; i < nodes.size(); ++i) {
+      writeNodeJson(out, nodes[i], ids, i + 1 != nodes.size());
+    }
   }
   indent(out, 2);
   out << "]\n";

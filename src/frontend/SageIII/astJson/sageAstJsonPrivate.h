@@ -2016,28 +2016,41 @@ std::string rawCanonicalSourceIdentityJson(
     const std::optional<SgTemplateParameter::canonical_source_identity>
         &identity,
     const char *owner);
-class PointerMemberTypeSerializationIdentityGuard {
+
+// The types that a document names by their identity
+class TypeIdentities {
 public:
-  PointerMemberTypeSerializationIdentityGuard();
-  ~PointerMemberTypeSerializationIdentityGuard();
+  // Whether all types have one, so that writing a type doesn't change it
+  const bool are_assigned;
 
-  PointerMemberTypeSerializationIdentityGuard(
-      const PointerMemberTypeSerializationIdentityGuard &) = delete;
-  PointerMemberTypeSerializationIdentityGuard &
-  operator=(const PointerMemberTypeSerializationIdentityGuard &) = delete;
+  explicit TypeIdentities(bool are_assigned) : are_assigned(are_assigned) {}
+
+  // Stop if another type already has this identity.
+  void add(uint64_t identity, const SgType *type);
+
+private:
+  std::unordered_map<uint64_t, const SgType *> types_;
 };
-class FullTypeSerializationIdentityGuard {
-  bool owner_;
 
+// While it exists, this thread writes types of one document.
+class TypeIdentityScope {
 public:
-  FullTypeSerializationIdentityGuard();
-  ~FullTypeSerializationIdentityGuard();
+  // A part of the document that this thread writes already, or a new document
+  TypeIdentityScope();
+  explicit TypeIdentityScope(TypeIdentities &identities);
+  ~TypeIdentityScope();
+  TypeIdentityScope(const TypeIdentityScope &) = delete;
+  TypeIdentityScope &operator=(const TypeIdentityScope &) = delete;
 
-  FullTypeSerializationIdentityGuard(
-      const FullTypeSerializationIdentityGuard &) = delete;
-  FullTypeSerializationIdentityGuard &
-  operator=(const FullTypeSerializationIdentityGuard &) = delete;
+private:
+  TypeIdentities *const previous_;
+  std::unique_ptr<TypeIdentities> owned_;
 };
+
+// The identity of a type that is written with one.  The first call assigns it.
+uint64_t typeJsonIdentity(SgType *type);
+// Assign those of all types of the program.
+void assignTypeJsonIdentities();
 std::string rawTemplateArgumentListJson(
     const SgTemplateArgumentPtrList &arguments,
     const std::unordered_map<const SgNode *, uint64_t> &ids);
