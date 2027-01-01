@@ -33,40 +33,6 @@ private:
   std::string &text_;
 };
 
-// Compares a writer's output with an expected text as it is produced.
-class ComparingOutputBuffer : public std::streambuf {
-public:
-  explicit ComparingOutputBuffer(const std::string &expected)
-      : expected_(expected) {}
-
-  bool matchesCompletely() const {
-    return matches_ && position_ == expected_.size();
-  }
-
-protected:
-  int_type overflow(int_type c) override {
-    if (!traits_type::eq_int_type(c, traits_type::eof())) {
-      const char byte = traits_type::to_char_type(c);
-      xsputn(&byte, 1);
-    }
-    return traits_type::not_eof(c);
-  }
-
-  std::streamsize xsputn(const char *s, std::streamsize n) override {
-    const size_t count = static_cast<size_t>(n);
-    if (matches_ && (count > expected_.size() - position_ ||
-                     expected_.compare(position_, count, s, count) != 0))
-      matches_ = false;
-    position_ += count;
-    return n;
-  }
-
-private:
-  const std::string &expected_;
-  size_t position_ = 0;
-  bool matches_ = true;
-};
-
 } // namespace
 
 std::string writeToString(const std::function<void(std::ostream &)> &write) {
@@ -292,72 +258,6 @@ void validateParentChains(const AstFileRecord &ast) {
     for (size_t index : parent_path)
       parent_states[index] = ParentState::Complete;
   }
-}
-
-void appendComparableObject(
-    std::ostream &out, const JsonValue &value,
-    const char *error = "AST JSON comparable value is not an object") {
-  if (value.kind != JsonValue::Kind::Object)
-    throw std::runtime_error(error);
-  appendCanonicalJson(out, value);
-}
-
-void writeSemanticSignature(std::ostream &out, const AstFileRecord &ast) {
-  out << "format=" << kFormat << '\n';
-  out << "checkpoint=" << ast.checkpoint << '\n';
-  out << "root=" << ast.root_id << ":" << ast.root_kind << '\n';
-  out << "project_files=" << ast.project_files_id << '\n';
-  out << "metadata=";
-  appendComparableObject(out, ast.metadata);
-  out << '\n';
-
-  for (const NodeRecord &record : ast.nodes) {
-    out << "node " << record.id << ' ' << record.kind << ' ' << record.variant
-        << '\n';
-    out << "flags=";
-    appendComparableObject(out, record.flags);
-    out << '\n';
-    out << "location=";
-    appendComparableObject(out, record.location);
-    out << '\n';
-    out << "properties=";
-    appendComparableObject(out, record.properties,
-                           "AST JSON properties value is not an object");
-    out << '\n';
-
-    std::vector<EdgeRecord> edges = record.edges;
-    std::sort(edges.begin(), edges.end(),
-              [](const EdgeRecord &lhs, const EdgeRecord &rhs) {
-                if (lhs.field != rhs.field) {
-                  return lhs.field < rhs.field;
-                }
-                if (lhs.index != rhs.index) {
-                  return lhs.index < rhs.index;
-                }
-                return lhs.target < rhs.target;
-              });
-    out << "edges=[";
-    for (size_t i = 0; i < edges.size(); ++i) {
-      if (i != 0) {
-        out << ',';
-      }
-      out << edges[i].field << ':' << edges[i].index << "->" << edges[i].target;
-    }
-    out << "]\n";
-  }
-}
-
-std::string semanticSignature(const AstFileRecord &ast) {
-  return writeToString(
-      [&](std::ostream &out) { writeSemanticSignature(out, ast); });
-}
-
-bool semanticSignatureEquals(const AstFileRecord &ast,
-                             const std::string &signature) {
-  ComparingOutputBuffer buffer(signature);
-  std::ostream out(&buffer);
-  writeSemanticSignature(out, ast);
-  return buffer.matchesCompletely();
 }
 
 std::filesystem::path checkpointPath(SgSourceFile *file, Checkpoint checkpoint,

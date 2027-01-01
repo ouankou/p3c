@@ -659,23 +659,15 @@ Every checkpoint performs this sequence:
 2. parse the JSON and validate the format, checkpoint name, root kind, node
    table, and required fields;
 3. reconstruct a fresh `SgSourceFile`;
-4. replace the old file in the owning `SgProject`;
-5. serialize the replacement and compare canonical semantic signatures.
+4. serialize the replacement and compare its JSON with the original text;
+5. replace the old file in the owning `SgProject`.
 
-Round-trip signatures compare the reconstructed semantic contract rather than
-raw pointer values. They include node class, edge order, properties, symbol
-targets, type shape, source positions, attributes, and OpenMP/OpenACC side
-tables.
+The two texts must be the same. They contain no pointer values, but everything
+else: node classes, the order of edges, properties, symbol targets, type shape,
+source positions, attributes, and OpenMP/OpenACC side tables.
 
-If validation fails, the tool writes diagnostic artifacts next to the checkpoint
-file:
-
-- the original JSON;
-- the reconstructed JSON;
-- the original canonical signature;
-- the reconstructed canonical signature.
-
-The compiler then fails hard.
+If they differ, the tool writes the reconstructed JSON next to the original one,
+and the compiler fails hard.
 
 ## Ownership Notes
 
@@ -704,9 +696,8 @@ scopes, because doing so would make them structural children of the user source
 and can make later lowering or copy code emit invalid declarations.
 
 Checkpoint files are written to per-process temporary paths and published with
-`rename`. On validation failure, diagnostic JSON and signature files are written
-next to the checkpoint file; these artifacts are filesystem outputs, not AST
-owners.
+`rename`. On validation failure, diagnostic JSON is written next to the
+checkpoint file; it is a filesystem output, not an AST owner.
 
 ## Unsupported State
 

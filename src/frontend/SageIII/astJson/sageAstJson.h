@@ -18,7 +18,6 @@ enum class Checkpoint {
 
 struct Options {
   std::string outputDirectory;
-  bool compareCanonicalRoundTrip = true;
 };
 
 const char *checkpointName(Checkpoint checkpoint);

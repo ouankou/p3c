@@ -128,9 +128,6 @@ SgSourceFile *roundTripSourceFile(SgSourceFile *file, Checkpoint checkpoint,
   SgFileList *project_files = isSgFileList(file->get_parent());
   ROSE_ASSERT(project_files != nullptr &&
               project_files->get_parent() == project);
-  // A checkpoint document is as large as the AST it describes, so each text,
-  // record and signature below lives only until the next stage has consumed
-  // it.
   NodeMap original_nodes;
   // Source files can share imported declarations and canonical types. Snapshot
   // and replace their complete graph in one transaction so no surviving input
@@ -140,20 +137,18 @@ SgSourceFile *roundTripSourceFile(SgSourceFile *file, Checkpoint checkpoint,
   });
 
   AstFileRecord ast;
-  {
-    const std::string parsed_json = readFile(path);
-    try {
-      ast = parseAstFileJson(parsed_json, checkpointName(checkpoint));
-    } catch (const std::exception &e) {
-      const std::filesystem::path read_error_path =
-          path.parent_path() / (path.stem().string() + ".read-parse-error" +
-                                path.extension().string());
-      writeFile(read_error_path, parsed_json);
-      throw std::runtime_error("AST JSON parse failed for checkpoint " +
-                               std::string(checkpointName(checkpoint)) +
-                               "; wrote parsed JSON to " +
-                               read_error_path.string() + ": " + e.what());
-    }
+  const std::string original_json = readFile(path);
+  try {
+    ast = parseAstFileJson(original_json, checkpointName(checkpoint));
+  } catch (const std::exception &e) {
+    const std::filesystem::path read_error_path =
+        path.parent_path() / (path.stem().string() + ".read-parse-error" +
+                              path.extension().string());
+    writeFile(read_error_path, original_json);
+    throw std::runtime_error("AST JSON parse failed for checkpoint " +
+                             std::string(checkpointName(checkpoint)) +
+                             "; wrote parsed JSON to " +
+                             read_error_path.string() + ": " + e.what());
   }
 
   NodeMap restored_nodes;
@@ -162,51 +157,18 @@ SgSourceFile *roundTripSourceFile(SgSourceFile *file, Checkpoint checkpoint,
   const uint64_t root_id = ast.root_id;
   const uint64_t project_files_id = ast.project_files_id;
 
-  if (options.compareCanonicalRoundTrip) {
-    const std::string original_signature = semanticSignature(ast);
-    ast = AstFileRecord();
-    SgFileList *copied_files =
-        nodeByIdAs<SgFileList>(restored_nodes, project_files_id);
-    AstFileRecord copied_ast;
-    {
-      const std::string copied_json =
-          buildJson(copy, checkpoint, copy, copied_files);
-      try {
-        copied_ast = parseAstFileJson(copied_json, checkpointName(checkpoint));
-      } catch (const std::exception &e) {
-        const std::filesystem::path copied_parse_error_path =
-            path.parent_path() /
-            (path.stem().string() + ".reconstructed-parse-error" +
-             path.extension().string());
-        writeFile(copied_parse_error_path, copied_json);
-        throw std::runtime_error(
-            "AST JSON reconstructed parse failed for checkpoint " +
-            std::string(checkpointName(checkpoint)) +
-            "; wrote reconstructed JSON to " +
-            copied_parse_error_path.string() + ": " + e.what());
-      }
-    }
-    if (!semanticSignatureEquals(copied_ast, original_signature)) {
-      const std::filesystem::path copied_path =
-          path.parent_path() /
-          (path.stem().string() + ".reconstructed" + path.extension().string());
-      const std::filesystem::path signature_path =
-          path.parent_path() / (path.stem().string() + ".signature.txt");
-      const std::filesystem::path copied_signature_path =
-          path.parent_path() /
-          (path.stem().string() + ".reconstructed.signature.txt");
-      writeFile(copied_path, [&](std::ostream &out) {
-        writeJson(out, copy, checkpoint, copy, copied_files);
-      });
-      writeFile(signature_path, original_signature);
-      writeFile(copied_signature_path, [&](std::ostream &out) {
-        writeSemanticSignature(out, copied_ast);
-      });
-      throw std::runtime_error("AST JSON round-trip mismatch for checkpoint " +
-                               std::string(checkpointName(checkpoint)) +
-                               "; wrote reconstructed JSON to " +
-                               copied_path.string());
-    }
+  const std::string restored_json =
+      buildJson(copy, checkpoint, copy,
+                nodeByIdAs<SgFileList>(restored_nodes, project_files_id));
+  if (restored_json != original_json) {
+    const std::filesystem::path restored_path =
+        path.parent_path() /
+        (path.stem().string() + ".reconstructed" + path.extension().string());
+    writeFile(restored_path, restored_json);
+    throw std::runtime_error("AST JSON round-trip mismatch for checkpoint " +
+                             std::string(checkpointName(checkpoint)) +
+                             "; wrote reconstructed JSON to " +
+                             restored_path.string());
   }
 
   replaceProjectFiles(project, root_id, project_files_id, original_nodes,
