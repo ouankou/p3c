@@ -315,7 +315,8 @@ outlinedTemplateParameters(SgFunctionDeclaration *function,
  *  can't name the types that these declare, either, nor the private ones of
  *  classes ahead of it.  \a by_address has the
  *  variables of which the structure only keeps the address, or is null if there
- *  is no structure.
+ *  is no structure.  First, the names in the region that only its source can
+ *  write are replaced by what they stand for: these types count, too.
  */
 OutlinedLocalTypeTemplatePlan
 planTypeParameters(SgBasicBlock *region, const ASTtools::VarSymSet_t &symbols,

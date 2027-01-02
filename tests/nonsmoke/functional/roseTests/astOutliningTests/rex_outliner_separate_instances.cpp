@@ -92,6 +92,30 @@ T rex_least(const T *rex_a, Less rex_less) {
   return rex_result;
 }
 
+int rex_classes(int rex_n) {
+  struct rex_item {
+    int rex_number;
+    bool operator<(const rex_item &rex_o) const {
+      return rex_number < rex_o.rex_number;
+    }
+  };
+  int rex_sum = 0;
+#pragma rose_outline
+  {
+    rex_list<rex_item> rex_items;
+    rex_items.rex_add({rex_n});
+    rex_items.rex_add({rex_n + 1});
+    for (const rex_item &rex_i : rex_items)
+      rex_sum += rex_i.rex_number;
+    for (rex_list<rex_item>::rex_iterator rex_i = rex_items.begin();
+         rex_i != rex_items.end(); ++rex_i)
+      rex_sum += rex_i->rex_number;
+    if (rex_list<rex_item>::rex_other<rex_item>::rex_same)
+      rex_sum += rex_size<rex_item[4], 0>;
+  }
+  return rex_sum;
+}
+
 int rex_lambdas(int rex_n) {
   int rex_sum = 0;
 #pragma rose_outline
@@ -135,8 +159,11 @@ int rex_others(int rex_n) {
 }
 
 int main() {
+  int rex_classes_sum = rex_classes(3);
   int rex_lambdas_sum = rex_lambdas(3);
   int rex_others_sum = rex_others(3);
-  printf("%d %d\n", rex_lambdas_sum, rex_others_sum);
-  return rex_lambdas_sum == 13 && rex_others_sum == 17 ? 0 : 1;
+  printf("%d %d %d\n", rex_classes_sum, rex_lambdas_sum, rex_others_sum);
+  return rex_classes_sum == 18 && rex_lambdas_sum == 13 && rex_others_sum == 17
+             ? 0
+             : 1;
 }

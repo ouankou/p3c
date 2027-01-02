@@ -51,6 +51,9 @@ ROSE_DLL_API bool isLexicallyWithinFunction(SgFunctionDeclaration *function,
 //! Return the function that lexically owns a function-local named type.
 ROSE_DLL_API SgFunctionDeclaration *functionOwningHiddenNamedType(SgType *type);
 
+//! The class that a type is a member of, if any
+ROSE_DLL_API SgType *classAround(SgType *type);
+
 using DeclarationTest = std::function<bool(SgDeclarationStatement *)>;
 
 //! Whether the name of a type, of one of its parts, or in a bound or template
