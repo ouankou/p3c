@@ -1224,7 +1224,7 @@ void OmpSupport::nameUnnamedNamespaces(SgSourceFile *file) {
   // Both files can still define and inline the functions.
   for (SgFunctionDeclaration *function : generateFunctionDefinitionsList(file))
     if (isInUnnamedNamespace(function->get_scope()) &&
-        !(isInNamespace(function->get_scope()) && isStatic(function)) &&
+        !OmpSupport::isStaticFunction(function) &&
         isSgClassDefinition(function->get_parent()) == nullptr &&
         isSgTemplateFunctionDeclaration(function) == nullptr &&
         isSgTemplateMemberFunctionDeclaration(function) == nullptr &&

@@ -1316,6 +1316,8 @@ foreach(_source IN ITEMS
     rex_outliner_separate_statics.cpp
     rex_outliner_separate_linkage.cpp
     rex_outliner_separate_namespaces.cpp
+    rex_outliner_separate_prototypes.c
+    rex_outliner_separate_prototypes.cpp
     rex_outliner_separate_identity.cpp
     rex_outliner_separate_templates.cpp
     rex_outliner_separate_instances.cpp)

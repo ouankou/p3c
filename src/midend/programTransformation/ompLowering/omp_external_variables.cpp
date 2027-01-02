@@ -38,11 +38,6 @@ bool isNumber(SgType *type) {
          (isScalarType(type) && !isPointerType(type));
 }
 
-bool isInline(SgFunctionDeclaration *function) {
-  return function->get_functionModifier().isInline() ||
-         function->get_is_constexpr();
-}
-
 bool isInNamespace(const SgScopeStatement *scope) {
   return isSgGlobal(scope) != nullptr ||
          isSgNamespaceDefinitionStatement(scope) != nullptr;
@@ -338,8 +333,23 @@ bool OmpSupport::hasInternalLinkage(SgVariableDeclaration *declaration) {
 }
 
 bool OmpSupport::hasInternalLinkage(SgFunctionDeclaration *function) {
-  return isInUnnamedNamespace(function) ||
-         (isInNamespace(function->get_scope()) && isStatic(function));
+  return isInUnnamedNamespace(function) || isStaticFunction(function);
+}
+
+bool OmpSupport::isStaticFunction(SgFunctionDeclaration *function) {
+  auto *first =
+      isSgFunctionDeclaration(function->get_firstNondefiningDeclaration());
+  return isInNamespace(function->get_scope()) &&
+         (isStatic(function) || (first != nullptr && isStatic(first)));
+}
+
+bool OmpSupport::isInlineFunction(SgFunctionDeclaration *function) {
+  auto *first =
+      isSgFunctionDeclaration(function->get_firstNondefiningDeclaration());
+  return function->get_functionModifier().isInline() ||
+         function->get_is_constexpr() ||
+         (is_Cxx_language() && first != nullptr &&
+          first->get_functionModifier().isInline());
 }
 
 SgDeclarationGroupStatement *
@@ -414,8 +424,7 @@ void OmpSupport::declareFunctionsExternally(SgSourceFile *file,
   if (!is_device)
     return;
   for (SgFunctionDeclaration *function : generateFunctionDefinitionsList(file))
-    if (isInNamespace(function->get_scope()) && isStatic(function) &&
-        !isInline(function) &&
+    if (isStaticFunction(function) && !isInlineFunction(function) &&
         isSgTemplateFunctionDeclaration(function) == nullptr &&
         isSgTemplateInstantiationFunctionDecl(function) == nullptr) {
       Outliner::forgetCaptures(function);

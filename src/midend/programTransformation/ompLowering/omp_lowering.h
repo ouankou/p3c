@@ -225,6 +225,12 @@ void removeDefinition(SgVariableDeclaration *declaration);
 //! Can only one file use a variable or a function under its name?
 bool hasInternalLinkage(SgVariableDeclaration *declaration);
 bool hasInternalLinkage(SgFunctionDeclaration *function);
+//! Is a function static, apart from members of classes?  The first declaration
+//! can say that for its definition.
+bool isStaticFunction(SgFunctionDeclaration *function);
+//! Is a function inline?  In C++, the first declaration can say that for the
+//! others.
+bool isInlineFunction(SgFunctionDeclaration *function);
 //! Does a declaration belong to an unnamed namespace, by its place or its type?
 bool isInUnnamedNamespace(SgNode *node);
 

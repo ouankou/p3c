@@ -84,9 +84,9 @@ void defineInline(SgFunctionDeclaration *function) {
 }
 
 bool needsInlineDefinition(SgFunctionDeclaration *function) {
-  return Outliner::hasDeducedReturnType(function) && !isStatic(function) &&
-         !function->get_functionModifier().isInline() &&
-         !function->get_is_constexpr() &&
+  return Outliner::hasDeducedReturnType(function) &&
+         !OmpSupport::isStaticFunction(function) &&
+         !OmpSupport::isInlineFunction(function) &&
          isSgClassDefinition(function->get_parent()) == nullptr &&
          isSgTemplateFunctionDeclaration(function) == nullptr &&
          isSgTemplateMemberFunctionDeclaration(function) == nullptr &&
@@ -465,8 +465,8 @@ Outliner::copySourceFile(SgSourceFile *source, const std::string &file_name,
     if (is_device && hasDeducedReturnType(functionDeclaration))
       functionDeclaration->get_functionModifier().setInline();
     const bool is_inline_definition =
-        functionDeclaration->get_functionModifier().isInline() ||
-        functionDeclaration->get_is_constexpr() || lexical_class != NULL;
+        OmpSupport::isInlineFunction(functionDeclaration) ||
+        lexical_class != NULL;
 
     // Nothing in this file instantiates the templates of the source file.
     const bool is_template =
@@ -474,7 +474,8 @@ Outliner::copySourceFile(SgSourceFile *source, const std::string &file_name,
         isSgTemplateMemberFunctionDeclaration(functionDeclaration) != nullptr;
 
     const bool retain_definition =
-        isStatic(functionDeclaration) || is_inline_definition || is_template ||
+        OmpSupport::isStaticFunction(functionDeclaration) ||
+        is_inline_definition || is_template ||
         OmpSupport::isInUnnamedNamespace(functionDeclaration) ||
         std::find(functions.begin(), functions.end(), functionDeclaration) !=
             functions.end();
