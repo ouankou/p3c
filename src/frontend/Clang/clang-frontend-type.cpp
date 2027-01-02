@@ -10152,9 +10152,12 @@ ClangToSageTranslator::buildNonrealTypeForNestedNameSpecifierType(
 
   if (const clang::TagType *tag = llvm::dyn_cast<clang::TagType>(clang_type)) {
     clang::TagDecl *tag_decl = tag->getDecl();
-    if (const clang::ClassTemplateSpecializationDecl *specialization =
-            llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
-                tag_decl)) {
+    // Inside of the specialization its name has no arguments.
+    const auto *specialization =
+        llvm::isa<clang::InjectedClassNameType>(tag)
+            ? nullptr
+            : llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(tag_decl);
+    if (specialization != nullptr) {
       const clang::ClassTemplateDecl *specialized_template =
           llvm::dyn_cast_or_null<clang::ClassTemplateDecl>(
               specialization->getSpecializedTemplate());

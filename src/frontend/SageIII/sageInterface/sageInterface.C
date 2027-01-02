@@ -29415,6 +29415,18 @@ bool cxxSourceNonrealDeclarationMatchesSemantic(
         semantic = isSgNonrealDecl(semanticTemplate);
         continue;
       }
+      // The name of a partial specialization inside of it has no arguments.
+      auto *specialization = isSgTemplateClassDeclaration(sourceTemplate);
+      if (!exactArguments && specialization != nullptr &&
+          source->get_tpl_args().empty() &&
+          !specialization->get_templateSpecializationArguments().empty() &&
+          !semantic->get_tpl_args().empty())
+        return argumentsMatch(
+                   specialization->get_templateSpecializationArguments(),
+                   semantic->get_tpl_args()) &&
+               cxxPrimaryTemplateDeclarationsHaveExactSemanticIdentity(
+                   specialization->get_specializedTemplateDeclaration(),
+                   semanticTemplate);
       return cxxPrimaryTemplateDeclarationsHaveExactSemanticIdentity(
           sourceTemplate, semanticTemplate);
     }

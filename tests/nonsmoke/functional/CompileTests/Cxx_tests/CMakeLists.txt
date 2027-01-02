@@ -110,6 +110,7 @@ set(CXX_TESTCODES
   rex_frontend_shared_typedefs.cpp
   rex_frontend_early_local_types.cpp
   rex_frontend_enumerator_scopes.cpp
+  rex_frontend_partial_specialization_injected_names.cpp
   rex_frontend_partial_specialization_members.cpp
   rex_frontend_range_for_closures.cpp
   rex_frontend_closure_body_order.cpp
@@ -9655,6 +9656,7 @@ foreach(_source
   rex_frontend_open_arrays
   rex_frontend_overloaded_names
   rex_frontend_parameter_keywords
+  rex_frontend_partial_specialization_injected_names
   rex_frontend_partial_specialization_members
   rex_frontend_reference_arguments
   rex_frontend_macro_bodies
