@@ -977,20 +977,27 @@ static bool isUnnamed(SgDeclarationStatement *declaration) {
 
 // Whether a name, such as `std::set<T, decltype(compare)>`, has an argument
 // that leads to a type without a name.  Only the source can name such a type.
-static bool dependsOnUnnamedType(SgDeclarationStatement *declaration) {
-  while (declaration != nullptr) {
+// `done` are the declarations that were looked at before.
+static bool dependsOnUnnamedType(SgDeclarationStatement *declaration,
+                                 std::set<SgDeclarationStatement *> &done) {
+  while (declaration != nullptr && done.insert(declaration).second) {
     for (SgTemplateArgument *argument :
          ASTtools::allTemplateArguments(declaration))
       if (argument->get_type() != nullptr &&
           ASTtools::namesDeclaration(
-              argument->get_type(), [](SgDeclarationStatement *part) {
-                return isUnnamed(part) || dependsOnUnnamedType(part);
+              argument->get_type(), [&done](SgDeclarationStatement *part) {
+                return isUnnamed(part) || dependsOnUnnamedType(part, done);
               }))
         return true;
     auto *owner = isSgClassDefinition(declaration->get_scope());
     declaration = owner != nullptr ? owner->get_declaration() : nullptr;
   }
   return false;
+}
+
+static bool dependsOnUnnamedType(SgDeclarationStatement *declaration) {
+  std::set<SgDeclarationStatement *> done;
+  return dependsOnUnnamedType(declaration, done);
 }
 
 bool Outliner::canBeWritten(SgType *type) {
@@ -1000,6 +1007,7 @@ bool Outliner::canBeWritten(SgType *type) {
   for (SgType *part : parts)
     if (auto *alias = isSgTypedefType(part))
       named.insert(alias->get_base_type());
+  std::set<SgDeclarationStatement *> done;
   return std::none_of(parts.begin(), parts.end(), [&](SgType *part) {
     if (named.count(part) != 0)
       return false;
@@ -1007,7 +1015,7 @@ bool Outliner::canBeWritten(SgType *type) {
       SgDeclarationStatement *declaration = name->get_declaration();
       if (auto *use = isSgNonrealDecl(declaration))
         declaration = use->get_templateDeclaration();
-      return isUnnamed(declaration) || dependsOnUnnamedType(declaration);
+      return isUnnamed(declaration) || dependsOnUnnamedType(declaration, done);
     }
     return isSgAutoType(part) != nullptr ||
            isSgTypeDependent(part) != nullptr || isUnnamedParameter(part);
@@ -1219,12 +1227,17 @@ static bool isDeclaredAround(SgType *type, SgBasicBlock *region) {
 }
 
 // Does a type name such a class or enumeration in a bound or an argument, like
-// `T[count]` or `vector<Local>`?
-static bool namesTypeAround(SgType *type, SgBasicBlock *region) {
-  auto is_or_names = [region](SgType *used) {
+// `T[count]` or `vector<Local>`?  `done` are the types that were looked at
+// before, as `T` and `pair<T, T>` in `pair<T, pair<T, T>>`.
+static bool namesTypeAround(SgType *type, SgBasicBlock *region,
+                            std::set<SgType *> &done) {
+  if (!done.insert(type).second)
+    return false;
+  auto is_or_names = [region, &done](SgType *used) {
     const auto parts = used->getInternalTypes();
-    return std::any_of(parts.begin(), parts.end(), [region](SgType *part) {
-      return isDeclaredAround(part, region) || namesTypeAround(part, region);
+    return std::any_of(parts.begin(), parts.end(), [&](SgType *part) {
+      return isDeclaredAround(part, region) ||
+             namesTypeAround(part, region, done);
     });
   };
   for (SgExpression *expression : ASTtools::expressionsOf(type)) {
@@ -1252,6 +1265,11 @@ static bool namesTypeAround(SgType *type, SgBasicBlock *region) {
       return true;
   SgType *owner = ASTtools::classAround(type);
   return owner != nullptr && is_or_names(owner);
+}
+
+static bool namesTypeAround(SgType *type, SgBasicBlock *region) {
+  std::set<SgType *> done;
+  return namesTypeAround(type, region, done);
 }
 
 // The type that a name stands for, if it doesn't depend on a parameter
