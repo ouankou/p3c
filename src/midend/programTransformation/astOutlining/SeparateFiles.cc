@@ -299,19 +299,23 @@ bool isGenerated(const SgDeclarationStatement *declaration) {
 // The statement with the next written declaration of a function outside of
 // another one.  A friend declaration doesn't make the name visible.
 SgStatement *findDeclarationOutside(SgFunctionDeclaration *other,
-                                    SgFunctionDeclaration *function) {
+                                    SgFunctionDeclaration *function,
+                                    bool with_friends) {
+
   for (SgNode *node : NodeQuery::querySubTree(
            SageInterface::getGlobalScope(other), V_SgFunctionDeclaration)) {
     auto *declaration = isSgFunctionDeclaration(node);
     if (declaration == function ||
         declaration->get_firstNondefiningDeclaration() != function ||
-        declaration->get_declarationModifier().isFriend() ||
+        (!with_friends && declaration->get_declarationModifier().isFriend()) ||
         SageInterface::isAncestor(other, declaration) ||
+
         SageInterface::getEnclosingNode<SgAuxiliaryDeclarationList>(
             declaration) != nullptr)
       continue;
     SgStatement *statement = declaration;
-    while (isSgScopeStatement(statement->get_parent()) == nullptr)
+    while (isSgScopeStatement(statement->get_parent()) == nullptr ||
+           isSgClassDefinition(statement->get_parent()) != nullptr)
       statement = isSgStatement(statement->get_parent());
     return statement;
   }
@@ -348,6 +352,7 @@ void removeDefaultArguments(SgFunctionDeclaration *function) {
 // functions of the file.  Later declarations refer to these.  The AST can keep
 // the function: then only functions that nothing else declares have to move.
 void keepDeclarationsOfFile(SgFunctionDeclaration *function, bool is_removed) {
+  const bool is_extern_c = isInExternC(function);
   std::vector<SgDeclarationStatement *> declarations;
   // The file doesn't know the typedefs of the function.
   SgTreeCopy types;
@@ -367,7 +372,7 @@ void keepDeclarationsOfFile(SgFunctionDeclaration *function, bool is_removed) {
     if (called == nullptr
             ? is_removed && isSgVariableDeclaration(declaration) != nullptr
             : called->get_firstNondefiningDeclaration() == called &&
-                  (is_removed || !isDeclaredOutside(called)))
+                  (is_removed || is_extern_c || !isDeclaredOutside(called)))
       declarations.push_back(declaration);
   }
   for (SgDeclarationStatement *declaration : declarations) {
@@ -378,8 +383,12 @@ void keepDeclarationsOfFile(SgFunctionDeclaration *function, bool is_removed) {
     // Every call is in the scope of a written declaration.  In front of that,
     // this one doesn't change which function of this name other calls mean:
     //   int get(int);  int kept() { int n = get(1.5);  int get(double);
+    // A friend can have its linkage from this one, too.
     SgStatement *next =
-        called != nullptr ? findDeclarationOutside(function, called) : nullptr;
+        called != nullptr
+            ? findDeclarationOutside(function, called, is_extern_c)
+            : nullptr;
+
     // extern int (*get)(int n);  The type belongs to the block, and other
     // types are copies of it.
     SageInterface::movePrototypeScopes(
@@ -400,6 +409,11 @@ void keepDeclarationsOfFile(SgFunctionDeclaration *function, bool is_removed) {
         declaration->get_declarationModifier()
             .get_storageModifier()
             .setStatic();
+      // The next declaration can have its linkage from this one.
+      else if (is_extern_c && isSgBasicBlock(next->get_parent()) == nullptr)
+        setExternC(declaration);
+      else if (is_extern_c && !isInExternC(next))
+        Outliner::refuseCLinkage(called);
       SageInterface::insertStatement(next, declaration, true);
     } else
       SageBuilder::attachAuxiliaryDeclaration(scope, declaration);

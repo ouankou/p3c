@@ -1311,6 +1311,7 @@ foreach(_source IN ITEMS
     rex_outliner_block_scope_function.cpp
     rex_outliner_extern_declarations.c
     rex_outliner_extern_declarations.cpp
+    rex_outliner_c_linkage.cpp
     rex_outliner_separate_objects.c
     rex_outliner_separate_objects.cpp
     rex_outliner_separate_statics.c
@@ -1405,8 +1406,12 @@ set(_namespace_declaration_source rex_outliner_namespace_declaration_invalid.cpp
 set(_namespace_declaration_flags -rose:outline:temp_variable)
 set(_namespace_declaration_diagnostic
   "REX_OUTLINER_UNSUPPORTED[namespace-declaration]: ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_namespace_declaration_invalid.cpp:7: 'count' is declared in a block but belongs to a namespace, and the outlined function doesn't")
+set(_c_linkage_source rex_outliner_c_linkage_invalid.cpp)
+set(_c_linkage_flags -rose:outline:new_file)
+set(_c_linkage_diagnostic
+  "REX_OUTLINER_UNSUPPORTED[c-linkage]: ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_c_linkage_invalid.cpp:6: 'next' has C linkage, but needs an `extern \"C\"` outside of functions for that")
 foreach(_case IN ITEMS header_class header_static header_excluded unnamed_class
-    unnamed_member namespace_declaration)
+    unnamed_member namespace_declaration c_linkage)
   add_test(
     NAME rex_outliner_${_case}_is_rejected
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
@@ -1444,10 +1449,12 @@ unset(_source_name)
 unset(_compiler)
 
 # Variables and functions of the file that blocks declare
-foreach(_ext IN ITEMS c cpp)
+foreach(_source IN ITEMS extern_declarations.c extern_declarations.cpp
+    c_linkage.cpp)
+  string(REPLACE "." "_" _program ${_source})
   foreach(_mode IN ITEMS default enable_classic temp_variable parameter_wrapper
       structure_wrapper)
-    set(_name rex_outliner_extern_declarations_${_ext}_${_mode})
+    set(_name rex_outliner_${_program}_${_mode})
     set(_flags)
     if(NOT _mode STREQUAL "default")
       set(_flags -rose:outline:${_mode})
@@ -1456,15 +1463,16 @@ foreach(_ext IN ITEMS c cpp)
       NAME ${_name}
       WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
       COMMAND ${_rth}
-        TITLE="outline rex_outliner_extern_declarations.${_ext} [${_name}.passed]"
+        TITLE="outline rex_outliner_${_source} [${_name}.passed]"
         USE_SUBDIR=yes
-        CMD="$<TARGET_FILE:outline> ${_flags} ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_extern_declarations.${_ext} -o rex_declarations && ./rex_declarations"
+        CMD="$<TARGET_FILE:outline> ${_flags} ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_${_source} -o rex_declarations && ./rex_declarations"
         ${_exit_status}
         ${_name}.passed
     )
     set_tests_properties(${_name} PROPERTIES LABELS "rex;OUTLINER;AST")
   endforeach()
 endforeach()
+unset(_program)
 unset(_name)
 unset(_flags)
 

@@ -979,7 +979,8 @@ static SgFunctionDeclaration *insertGlobalPrototype(
     SgFunctionDeclaration *def, FuncDeclList_t &friendFunctionPrototypeList,
     SgGlobal *scope,
     SgDeclarationStatement
-        *default_target) // The enclosing function for the outlining target
+        *default_target, // The enclosing function for the outlining target
+    bool is_extern_c)    // Static functions can't be.
 {
   SgFunctionDeclaration *prototype = NULL;
   SgFunctionDeclaration *source_canonical_before_insertion = NULL;
@@ -1033,7 +1034,7 @@ static SgFunctionDeclaration *insertGlobalPrototype(
   }
   prototype = insertGlobalPrototypeAtBoundary(
       def, scope, insert_point, source_canonical_before_insertion,
-      !friendFunctionPrototypeList.empty());
+      is_extern_c || !friendFunctionPrototypeList.empty());
 
   // Complete the exact declaration-family transaction for every generated
   // friend that shared the replaced canonical identity.
@@ -1891,6 +1892,57 @@ static bool declaresNamesOfFile(SgFunctionDeclaration *function) {
       });
 }
 
+void Outliner::refuseCLinkage(SgFunctionDeclaration *function) {
+  const Sg_File_Info *position = function->get_file_info();
+  std::cerr << "REX_OUTLINER_UNSUPPORTED[c-linkage]: "
+            << position->get_physical_filename() << ":"
+            << position->get_physical_line() << ": '"
+            << function->get_name().getString()
+            << "' has C linkage, but needs an `extern \"C\"` outside of "
+               "functions for that"
+            << std::endl;
+  ROSE_ABORT();
+}
+
+// A declaration without `extern "C"` has C linkage, too, if an earlier one has.
+static bool hasCLinkage(SgFunctionDeclaration *declaration,
+                        SgFunctionDeclaration *outlined) {
+  const auto declarations = NodeQuery::querySubTree(
+      SageInterface::getGlobalScope(declaration), V_SgFunctionDeclaration);
+  return std::any_of(
+      declarations.begin(), declarations.end(), [&](SgNode *node) {
+        return isSgFunctionDeclaration(node)
+                       ->get_firstNondefiningDeclaration() ==
+                   declaration->get_firstNondefiningDeclaration() &&
+               !SageInterface::isAncestor(outlined, node) &&
+               SageInterface::isInExternC(node);
+      });
+}
+
+// Has the outlined function to be `extern "C"` for the functions that its
+// blocks declare?
+static bool declaresCFunctions(SgFunctionDeclaration *function,
+                               SgNode *region) {
+  const bool is_in_extern_c = SageInterface::isInExternC(region);
+  SgFunctionDeclaration *c_function = nullptr, *other = nullptr;
+  for (SgNode *node : NodeQuery::querySubTree(function->get_definition(),
+                                              V_SgFunctionDeclaration)) {
+    auto *declaration = isSgFunctionDeclaration(node);
+    if (SageInterface::getLocalExternScope(declaration) == nullptr)
+      continue;
+    // A separate file doesn't have the earlier declarations.
+    (is_in_extern_c || (Outliner::isSeparate(function) &&
+                        hasCLinkage(declaration, function))
+         ? c_function
+         : other) = declaration;
+  }
+  if (c_function != nullptr &&
+      (other != nullptr ||
+       isSgTemplateFunctionDeclaration(function) != nullptr))
+    Outliner::refuseCLinkage(c_function);
+  return c_function != nullptr;
+}
+
 // =====================================================================
 //! Insert func into the global scope of the target's original enclosing
 //! function, and insert the necessary declarations there.  Returns the
@@ -2004,8 +2056,9 @@ SgFunctionDeclaration *Outliner::insert(SgFunctionDeclaration *func,
   // Insert a single, global prototype (i.e., a first non-defining declaration),
   // which specifies the linkage property of 'func'.
 
+  const bool is_extern_c = declaresCFunctions(func, target_func);
   sourceFileFunctionPrototype = insertGlobalPrototype(
-      func, friendFunctionPrototypeList, src_global, target_func);
+      func, friendFunctionPrototypeList, src_global, target_func, is_extern_c);
 
   SgFunctionDeclaration *source_first_nondef =
       sourceFileFunctionPrototype != NULL
@@ -2090,7 +2143,15 @@ SgFunctionDeclaration *Outliner::insert(SgFunctionDeclaration *func,
 
   // `extern "C"` in front of a definition is also the linkage of what its
   // blocks declare.  The prototype in front of it has it.
-  if (declaresNamesOfFile(func))
+  if (is_extern_c) {
+    // Later declarations of these functions have the linkage from here.
+    SgDeclarationStatement *target = findClosestGlobalInsertPoint(target_func);
+    if (target->get_file_info()->get_physical_file_id() ==
+        enclosingSourceFileId) {
+      SageInterface::detachStatement(func);
+      SageInterface::insertStatement(target, func, false);
+    }
+  } else if (declaresNamesOfFile(func))
     func->set_linkage("");
 
   return source_first_nondef;

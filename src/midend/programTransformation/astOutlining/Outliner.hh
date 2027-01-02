@@ -98,6 +98,10 @@ void projectTypes(SgNode *root, SgCopyHelp &bindings);
 //! type is left.
 void forgetWrittenSignature(SgFunctionDeclaration *function);
 
+//! Stops because a block has to declare a function with C linkage, and isn't in
+//! an `extern "C"`.  A block can't have one of its own.
+[[noreturn]] void refuseCLinkage(SgFunctionDeclaration *function);
+
 //! Keep what is noted about variables for the copies of them.  The copies can
 //! also replace the variables.
 void copyCaptures(const SgCopyHelp::copiedNodeMapType &copies, bool replace);

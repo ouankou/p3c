@@ -609,9 +609,30 @@ public:
     }
     // The lines in front of a statement stay behind, at a statement of its
     // scope.
-    for (SgDeclarationStatement *statement : statements)
+    for (SgDeclarationStatement *statement : statements) {
+      // extern "C" int f() { int g(int); }  g has C linkage, too.  A static
+      // function has none.
+      const std::vector<SgFunctionDeclaration *> functions =
+          declaredFunctions(statement);
+      if (SageInterface::isInExternC(statement) &&
+          std::any_of(
+              functions.begin(), functions.end(),
+              [](SgFunctionDeclaration *function) {
+                SgDeclarationStatement *defined =
+                    function->get_definingDeclaration();
+                return !SageInterface::isStatic(
+                           function->get_firstNondefiningDeclaration()) &&
+                       (defined == nullptr ||
+                        !SageInterface::isStatic(defined));
+              })) {
+
+        SageInterface::setExternC(statement);
+        for (SgFunctionDeclaration *function : functions)
+          SageInterface::setExternC(function);
+      }
       if (isSgVariableDeclaration(statement->get_parent()) == nullptr)
         SageInterface::detachStatement(statement);
+    }
     for (SgDeclarationStatement *type : types) {
       // The first, nondefining declaration of a tag can be hidden.
       moveToTarget(
