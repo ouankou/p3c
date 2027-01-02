@@ -233,6 +233,22 @@ bool isInitializerOfName(const clang::Expr &expression) {
   return arguments.isValid() && arguments.getBegin() != call->getBeginLoc();
 }
 
+// Clang gives the first part of a `>>` that ends two lists of template
+// arguments an expansion of its own, as if it came from a macro.
+clang::SourceLocation
+locationOutsideOfSplitToken(clang::SourceLocation location,
+                            const clang::SourceManager &source_manager) {
+  while (location.isMacroID()) {
+    const auto &expansion =
+        source_manager.getSLocEntry(source_manager.getFileID(location))
+            .getExpansion();
+    if (expansion.isExpansionTokenRange())
+      break;
+    location = expansion.getExpansionLocStart();
+  }
+  return location;
+}
+
 clang::SourceRange expressionSourceRange(const clang::Expr &expression,
                                          clang::ASTContext &context) {
   const auto *allocation = llvm::dyn_cast<clang::CXXNewExpr>(&expression);
@@ -6719,8 +6735,19 @@ SgExpression *ClangToSageTranslator::wrapMacroExpansionExpression(
   }
   if (isInitializerOfName(*clang_expression))
     return expanded_expression;
-  clang::SourceRange source_range = expressionSourceRange(
-      *clang_expression, p_compiler_instance->getASTContext());
+  if (const auto *object = llvm::dyn_cast<clang::CXXThisExpr>(clang_expression);
+      object != nullptr && object->isImplicit()) {
+    // The source doesn't write it, also if a macro stands for the member.
+    return expanded_expression;
+  }
+  clang::SourceManager &sm = p_compiler_instance->getSourceManager();
+  auto written_range = [&](const clang::Expr &expression) {
+    const clang::SourceRange range =
+        expressionSourceRange(expression, p_compiler_instance->getASTContext());
+    return clang::SourceRange(locationOutsideOfSplitToken(range.getBegin(), sm),
+                              locationOutsideOfSplitToken(range.getEnd(), sm));
+  };
+  clang::SourceRange source_range = written_range(*clang_expression);
   if (!source_range.isValid()) {
     // Clang intentionally gives some implicit expression wrappers no written
     // range. Such a node cannot own a source macro invocation.
@@ -6733,7 +6760,6 @@ SgExpression *ClangToSageTranslator::wrapMacroExpansionExpression(
     return expanded_expression;
   }
 
-  clang::SourceManager &sm = p_compiler_instance->getSourceManager();
   if (!((begin.isMacroID() && sm.isMacroBodyExpansion(begin)) ||
         (end.isMacroID() && sm.isMacroBodyExpansion(end)))) {
     // A macro-argument expansion alone is not a macro invocation surface.
@@ -6806,8 +6832,7 @@ SgExpression *ClangToSageTranslator::wrapMacroExpansionExpression(
       const auto *expression = llvm::dyn_cast_or_null<clang::Expr>(child);
       if (expression == nullptr || isInitializerOfName(*expression))
         continue;
-      const auto range = expressionSourceRange(
-          *expression, p_compiler_instance->getASTContext());
+      const auto range = written_range(*expression);
       if (range.isInvalid() ||
           (range.getBegin().isMacroID() &&
            !clang::Lexer::isAtStartOfMacroExpansion(range.getBegin(), sm,
