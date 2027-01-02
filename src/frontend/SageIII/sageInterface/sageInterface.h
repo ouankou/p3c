@@ -2762,10 +2762,10 @@ resetInternalMapsForTargetStatement(SgStatement *sourceStatement,
                                     bool statementWillBeDetached = false);
 
 /** Replace an exact defining function declaration with a legal declaration
- * source surface.  Free functions and member definitions written in their
- * class are replaced by a newly built prototype.  A member definition written
- * outside its semantic class scope is replaced by SgEmptyDeclaration because
- * a namespace-scope qualified member prototype is ill-formed C++.  The
+ * source surface.  Definitions written in their class or namespace are
+ * replaced by a newly built prototype.  A definition written outside of its
+ * class or namespace is replaced by SgEmptyDeclaration because a qualified
+ * prototype is ill-formed C++, except for an explicit specialization.  The
  * removed definition remains semantically owned by its scope's
  * SgAuxiliaryDeclarationList and its complete declaration family and symbol
  * are preserved.  Malformed or unsupported inputs are hard errors; this
@@ -2778,9 +2778,10 @@ generateFunctionDefinitionsList(SgNode *node);
 
 /** Build a nondefining declaration from an exact function definition whose
  * structural and semantic scopes permit a prototype at the same source
- * location.  In particular, out-of-class member definitions are rejected:
- * their existing in-class declaration is the only legal prototype.  Malformed
- * or unsupported inputs are hard errors; this function never returns null. */
+ * location.  In particular, definitions outside of their class or namespace are
+ * rejected, except for explicit specializations: the existing declaration
+ * inside is the only legal prototype.  Malformed or unsupported inputs are
+ * hard errors; this function never returns null. */
 ROSE_DLL_API SgFunctionDeclaration *
 buildFunctionPrototype(SgFunctionDeclaration *functionDeclaration);
 
