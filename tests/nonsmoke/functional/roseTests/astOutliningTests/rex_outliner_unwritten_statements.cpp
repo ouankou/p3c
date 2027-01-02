@@ -20,11 +20,9 @@ static int overObject(Numbers<long> numbers) {
   const int factors[] = {1, 10};
   int sum = 0;
 #pragma rose_outline
-  {
-    for (const long &number : numbers)
-      for (int factor : factors)
-        sum += number * factor;
-  }
+  for (const long &number : numbers)
+    for (int factor : factors)
+      sum += number * factor;
   return sum;
 }
 
