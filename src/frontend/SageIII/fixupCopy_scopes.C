@@ -1922,6 +1922,26 @@ class ExactCopiedTypeGraphMaterializer {
     }
   };
 
+  // Lets a copy refer to copied types and declarations.
+  void replaceEdges(SgNode *copy) {
+    CanonicalizeCopiedType canonicalize(*this);
+    copy->processDataMemberReferenceToPointers(&canonicalize);
+    forgetInjectedName(copy);
+  }
+
+  // A class name without arguments, as `Box` in `int Box::*`, is known only
+  // inside of the class.
+  static void forgetInjectedName(SgNode *copy) {
+    auto *member = isSgPointerMemberType(copy);
+    if (member == nullptr ||
+        !member->get_source_class_type_is_unqualified_injected_name())
+      return;
+    auto *type = isSgNonrealType(member->get_class_type());
+    if (type == nullptr ||
+        !isSgNonrealDecl(type->get_declaration())->get_tpl_args().empty())
+      member->set_source_class_type_is_unqualified_injected_name(false);
+  }
+
   void bindCopiedSourceOwner(const SgType *source, SgType *copy) {
     const bool prototype = source->has_source_prototype();
     auto *member = isSgPointerMemberType(source);
@@ -2168,7 +2188,6 @@ public:
     if (!copyOwnedSyntax_ && ownsSyntax) {
       // Ownership transfer keeps the occurrence and its children. Only its
       // semantic edges change to the identities prepared for the destination.
-      CanonicalizeCopiedType project(*this);
       std::vector<SgNode *> owned = {source};
       // The traversal of a function type doesn't reach its parameters.
       if (sourceFunction != nullptr && sourcePrototype)
@@ -2176,7 +2195,7 @@ public:
       for (SgNode *root : owned)
         for (SgNode *node : RoseAst(root))
           if (node == source || isSgType(node) == nullptr)
-            node->processDataMemberReferenceToPointers(&project);
+            replaceEdges(node);
       if (sourceFunction != nullptr && sourcePrototype)
         sourceFunction->get_argument_list()->validate_source_prototype();
       active_.erase(source);
@@ -2188,6 +2207,7 @@ public:
         // Its owner is an expression of a type that is about to be copied.
         CopyDepthScope depth(help_);
         existingCopy = isSgType(source->copy(help_));
+        forgetInjectedName(existingCopy);
       }
       ROSE_ASSERT(existingCopy != nullptr && existingCopy != source);
       ROSE_ASSERT(existingCopy->has_source_prototype());
@@ -2466,8 +2486,7 @@ public:
       if (!replacements_.emplace(source, existingCopy).second) {
         ROSE_ABORT();
       }
-      CanonicalizeCopiedType canonicalize(*this);
-      existingCopy->processDataMemberReferenceToPointers(&canonicalize);
+      replaceEdges(existingCopy);
       bindCopiedSourceOwner(source, existingCopy);
       active_.erase(source);
       return existingCopy;
@@ -2516,8 +2535,7 @@ public:
                                         const_cast<SgType *>(dependency));
     }
 
-    CanonicalizeCopiedType canonicalize(*this);
-    copy->processDataMemberReferenceToPointers(&canonicalize);
+    replaceEdges(copy);
     bindCopiedSourceOwner(source, copy);
 
     const Rose_STL_Container<SgNode *> copiedChildren =

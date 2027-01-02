@@ -337,6 +337,7 @@ set(OMP_LOWERING_CPU_SILENT_CASES
     rex_omp_lowering_last_iterations.c
     rex_omp_lowering_member_templates.cpp
     rex_omp_lowering_renamed_parameters.cpp
+    rex_omp_lowering_template_member_pointers.cpp
     # Clang refuses this program.
     rex_omp_lowering_outer_bindings.cpp
     rex_omp_lowering_doacross_iterations.c
