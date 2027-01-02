@@ -80331,6 +80331,8 @@ bool ClangToSageTranslator::VisitVarTemplatePartialSpecializationDecl(
       var_template_partial_specialization_decl->getSourceRange());
 
   SgTemplateArgumentPtrList spec_args;
+  // A class that needs this specialization doesn't own the names in it.
+  SageBuilder::pushScopeStack(scope);
   if (!semantic_partial) {
     for (const clang::TemplateArgumentLoc &arg_loc :
          written_partial_arguments->arguments()) {
@@ -80343,6 +80345,8 @@ bool ClangToSageTranslator::VisitVarTemplatePartialSpecializationDecl(
       appendTemplateArguments(spec_args, args.get(i), false);
     }
   }
+  ROSE_ASSERT(SageBuilder::topScopeStack() == scope);
+  SageBuilder::popScopeStack();
   SageBuilder::setTemplateSpecializationArgumentsInDeclaration(var_decl,
                                                                &spec_args);
 

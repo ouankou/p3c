@@ -58,6 +58,16 @@ using DeclarationTest = std::function<bool(SgDeclarationStatement *)>;
 ROSE_DLL_API bool namesDeclaration(SgType *type,
                                    const DeclarationTest &matches);
 
+//! Whether a template argument names such a declaration, or depends on a
+//! parameter of such a template
+ROSE_DLL_API bool dependsOnDeclaration(const SgTemplateArgument *argument,
+                                       const DeclarationTest &matches);
+
+//! The template arguments of an instance, or of a name such as `vector<local>`.
+//! They include those that the source doesn't write.
+ROSE_DLL_API const SgTemplateArgumentPtrList &
+allTemplateArguments(const SgDeclarationStatement *instance);
+
 //! Returns the statement at file scope that is or contains a node.
 ROSE_DLL_API SgStatement *statementAtFileScope(SgNode *node);
 

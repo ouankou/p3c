@@ -194,42 +194,30 @@ void removeDeclarations(
     const std::vector<SgDeclarationStatement *> &declarations) {
   SgDeclarationStatement *first =
       declarations.front()->get_firstNondefiningDeclaration();
-  SgSymbol *symbol = first->get_scope()->find_symbol_from_declaration(first);
-  ROSE_ASSERT(symbol != nullptr);
-  first->get_scope()->remove_symbol(symbol);
+  auto *variable = isSgVariableDeclaration(first);
+  SgSymbol *symbol =
+      variable != nullptr
+          ? SageInterface::getFirstVarSym(variable)
+          : first->get_scope()->find_symbol_from_declaration(first);
+  ROSE_ASSERT(symbol != nullptr && symbol->get_parent() != nullptr);
+  // The symbol can belong to another part of the same namespace.
+  isSgScopeStatement(symbol->get_parent()->get_parent())->remove_symbol(symbol);
   SageInterface::discardAST(symbol);
   for (SgDeclarationStatement *declaration : declarations) {
     auto *list = isSgAuxiliaryDeclarationList(declaration->get_parent());
-    if (list == nullptr ||
-        !SageBuilder::detachAuxiliaryDeclaration(
-            isSgScopeStatement(list->get_parent()), declaration))
+    if (auto *names = isSgDeclarationScope(declaration->get_parent())) {
+      auto &names_list = names->getDeclarationList();
+      names_list.erase(
+          std::find(names_list.begin(), names_list.end(), declaration));
+      declaration->set_parent(nullptr);
+    } else if (list == nullptr ||
+               !SageBuilder::detachAuxiliaryDeclaration(
+                   isSgScopeStatement(list->get_parent()), declaration)) {
       SageInterface::removeStatement(declaration);
+    }
     Outliner::forgetCaptures(declaration);
     SageInterface::discardAST(declaration);
   }
-}
-
-// The types that make an instance of a template different from others
-std::vector<SgType *> typesOfInstance(const SgDeclarationStatement *instance) {
-  std::vector<SgType *> types;
-  const auto add_arguments = [&types](const SgTemplateArgumentPtrList &list) {
-    for (const SgTemplateArgument *argument : list)
-      if (argument->get_type() != nullptr)
-        types.push_back(argument->get_type());
-  };
-  if (auto *type = isSgTemplateInstantiationDecl(instance))
-    add_arguments(type->get_semanticTemplateArguments());
-  else if (auto *function = isSgTemplateInstantiationFunctionDecl(instance))
-    add_arguments(function->get_deducedTemplateArguments());
-  else if (auto *member = isSgTemplateInstantiationMemberFunctionDecl(instance))
-    add_arguments(member->get_deducedTemplateArguments());
-  else if (auto *alias = isSgTemplateInstantiationTypedefDeclaration(instance))
-    add_arguments(alias->get_deducedTemplateArguments());
-  if (auto *member = isSgMemberFunctionDeclaration(instance))
-    types.push_back(
-        isSgClassDeclaration(member->get_associatedClassDeclaration())
-            ->get_type());
-  return types;
 }
 
 // Templates have instances for the local classes and lambdas of functions, as
@@ -237,35 +225,63 @@ std::vector<SgType *> typesOfInstance(const SgDeclarationStatement *instance) {
 void removeInstancesFor(
     SgGlobal *scope,
     const std::vector<SgFunctionDeclaration *> &removed_functions) {
-  const std::set<SgNode *> removed(removed_functions.begin(),
-                                   removed_functions.end());
-  const auto is_removed = [&removed](SgDeclarationStatement *declaration) {
-    if (declaration->get_definingDeclaration() != nullptr)
-      declaration = declaration->get_definingDeclaration();
-    SgNode *node = declaration;
+  std::set<SgNode *> removed(removed_functions.begin(),
+                             removed_functions.end());
+  const auto is_in_removed = [&removed](SgNode *node) {
     while (node != nullptr && removed.count(node) == 0)
       node = node->get_parent();
     return node != nullptr;
   };
+  const auto is_removed = [&](SgDeclarationStatement *declaration) {
+    return is_in_removed(declaration) ||
+           is_in_removed(declaration->get_definingDeclaration());
+  };
+  const auto is_instance = [&](SgDeclarationStatement *declaration) {
+    const auto &arguments = ASTtools::allTemplateArguments(declaration);
+    if (std::any_of(arguments.begin(), arguments.end(),
+                    [&](const SgTemplateArgument *argument) {
+                      return ASTtools::dependsOnDeclaration(argument,
+                                                            is_removed);
+                    }))
+      return true;
+    // Friends of an instance aren't instances themselves.
+    auto *function = isSgFunctionDeclaration(declaration);
+    if (function != nullptr &&
+        ASTtools::namesDeclaration(function->get_type(), is_removed))
+      return true;
+    auto *member = isSgMemberFunctionDeclaration(declaration);
+    return member != nullptr &&
+           ASTtools::namesDeclaration(
+               isSgClassDeclaration(member->get_associatedClassDeclaration())
+                   ->get_type(),
+               is_removed);
+  };
+  std::vector<SgDeclarationStatement *> others;
+  for (SgNode *node : NodeQuery::querySubTree(scope, V_SgDeclarationStatement))
+    if (isSgAuxiliaryDeclarationList(node->get_parent()) != nullptr ||
+        isSgNonrealDecl(node) != nullptr)
+      others.push_back(isSgDeclarationStatement(node));
   std::map<SgDeclarationStatement *, std::vector<SgDeclarationStatement *>>
       instances;
-  std::set<SgNode *> found;
-  for (SgNode *node :
-       NodeQuery::querySubTree(scope, V_SgAuxiliaryDeclarationList)) {
-    // An instance of a class owns those of its members.
-    if (found.count(SageInterface::getEnclosingClassDeclaration(node)) != 0)
-      continue;
-    for (SgDeclarationStatement *declaration :
-         isSgAuxiliaryDeclarationList(node)->get_declarations()) {
-      const std::vector<SgType *> types = typesOfInstance(declaration);
-      if (std::none_of(types.begin(), types.end(), [&](SgType *type) {
-            return ASTtools::namesDeclaration(type, is_removed);
-          }))
+  // The members of an instance can be templates, and other names depend on
+  // their parameters.
+  for (bool found = true; found;) {
+    found = false;
+    std::vector<SgDeclarationStatement *> rest;
+    for (SgDeclarationStatement *declaration : others) {
+      // An instance of a class owns those of its members.
+      if (is_in_removed(declaration))
         continue;
-      found.insert(declaration);
+      if (!is_instance(declaration)) {
+        rest.push_back(declaration);
+        continue;
+      }
+      removed.insert(declaration);
       instances[declaration->get_firstNondefiningDeclaration()].push_back(
           declaration);
+      found = true;
     }
+    others.swap(rest);
   }
   for (const auto &[first, declarations] : instances)
     removeDeclarations(declarations);
