@@ -204,8 +204,6 @@ set_tests_properties(
 # Outlining from a member of a local or nested class, by pragma and by
 # selecting the first eligible statement.  The traversal reaches the class
 # copied into an instantiation first, which is not a transformation target.
-# Only the single-file mode: a new file cannot yet carry a captured local type
-# (issue #104).
 foreach(_rex_class_member IN ITEMS local_class_member instantiated_nested_class)
   foreach(_rex_class_driver IN ITEMS outline outlineSelection)
     set(_rex_class_dir
@@ -1309,6 +1307,8 @@ set(_simply_loaded_file_flags
 foreach(_source IN ITEMS
     rex_outliner_block_scope_function.c
     rex_outliner_block_scope_function.cpp
+    rex_outliner_instantiated_nested_class.cpp
+    rex_outliner_member_pointer_template_argument.cpp
     rex_outliner_extern_declarations.c
     rex_outliner_extern_declarations.cpp
     rex_outliner_c_linkage.cpp
@@ -1334,6 +1334,24 @@ foreach(_source IN ITEMS
       ${_${_mode}_flags})
   endforeach()
 endforeach()
+# The code of templates, and of functions that use local types, stays in the
+# source file.
+foreach(_program IN ITEMS local_class_member out_of_line_template_headers)
+  set(_name rex_outliner_${_program}_new_file)
+  add_test(
+    NAME ${_name}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    COMMAND ${_rth}
+      TITLE="outline rex_outliner_${_program}.cpp [${_name}.passed]"
+      USE_SUBDIR=yes
+      CMD="$<TARGET_FILE:outline> -rose:outline:new_file ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_${_program}.cpp -o rex_${_program} && ./rex_${_program}"
+      ${_exit_status}
+      ${_name}.passed
+  )
+  set_tests_properties(${_name} PROPERTIES LABELS "rex;OUTLINER;AST")
+endforeach()
+unset(_program)
+unset(_name)
 # Two source files with objects of the same names
 foreach(_mode IN ITEMS file copied_file loaded_file simply_loaded_file)
   add_rex_outliner_separate_file_test(
@@ -1577,8 +1595,7 @@ foreach(specimen IN LISTS _outline_c_and_cxx_tests)
 endforeach()
 
 # A pointer to member passed as a template argument names the member, not an
-# implicit object.  Only the single-file mode: moving such a call into a new
-# file is issue #104.
+# implicit object.
 set(_target rex_outliner_member_pointer_template_argument.cpp.passed)
 add_test(
   NAME rex_outliner_member_pointer_template_argument
@@ -1851,9 +1868,7 @@ unset(_rex_output_compiler)
 unset(_rex_copy_source)
 unset(_rex_outliner_sanitizer_environment)
 
-# Out-of-line member definitions spell their own template headers.  Only the
-# single-file mode: a new file cannot yet copy an out-of-line member template's
-# written outer header (issue #104).
+# Out-of-line member definitions spell their own template headers.
 set(_target rex_outliner_out_of_line_template_headers.cpp.passed)
 add_test(
   NAME rex_outliner_out_of_line_template_headers

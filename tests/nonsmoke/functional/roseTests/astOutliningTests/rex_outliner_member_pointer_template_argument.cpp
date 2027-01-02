@@ -1,7 +1,6 @@
 // The outlined statement passes pointers to members as template arguments.
 // &rex_holder::rex_field names the member; it is not a use of an implicit
-// object, so the outlined code needs no receiver.  Issue #104 tracks moving
-// this call into a new file.
+// object, so the outlined code needs no receiver.
 struct rex_holder {
   int rex_field;
   int rex_method() { return rex_field + 1; }
