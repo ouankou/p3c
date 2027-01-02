@@ -1272,14 +1272,15 @@ unset(_name)
 unset(_flags)
 
 # Macros that mean something only in a part of the file, and macros that stand for
-# variables
+# variables or members
 foreach(_mode IN ITEMS default enable_classic temp_variable parameter_wrapper
     structure_wrapper new_file)
   set(_flags "")
   if(NOT _mode STREQUAL "default")
     set(_flags "-rose:outline:${_mode}")
   endif()
-  foreach(_source IN ITEMS local_macros.c saved_macros.c variable_macros.c)
+  foreach(_source IN ITEMS local_macros.c saved_macros.c variable_macros.c
+      member_macros.cpp)
     get_filename_component(_test ${_source} NAME_WE)
     set(_name rex_outliner_${_test}_${_mode})
     add_test(
