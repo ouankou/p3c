@@ -3158,7 +3158,12 @@ protected:
                                       clang::QualType type);
   SgExpression *buildConstantValue(const clang::APValue &value,
                                    clang::QualType type);
-  void setConvertedArguments(const clang::TemplateArgumentListInfo &written,
+  SgExpression *replaceByWrittenName(SgExpression *constant,
+                                     SgExpression *reference,
+                                     SgExpression *written);
+  // Remembers the converted arguments for the written ones of a reference, and
+  // replaces overloaded names among these by references to the functions.
+  void setConvertedArguments(clang::TemplateArgumentListInfo &written,
                              const clang::TemplateArgumentList &converted);
   SgExpression *buildConstantExpression(const clang::APValue &value,
                                         clang::QualType type);

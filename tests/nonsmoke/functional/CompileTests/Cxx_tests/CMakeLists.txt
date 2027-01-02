@@ -9622,6 +9622,7 @@ foreach(_source
   rex_frontend_friend_specializations
   rex_frontend_friend_templates
   rex_frontend_friend_types
+  rex_frontend_function_arguments
   rex_frontend_function_specifications
   rex_frontend_generic_lambda_types
   rex_frontend_header_tags

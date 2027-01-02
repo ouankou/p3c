@@ -28841,44 +28841,12 @@ SageInterface::findFunctionType(SgType *return_type,
 }
 
 namespace {
-bool equivalentFunctionType(const SgFunctionType *lhs,
-                            const SgFunctionType *rhs,
-                            const TemplateExpressionComparison *comparison) {
-  ROSE_ASSERT(lhs != NULL);
-  ROSE_ASSERT(rhs != NULL);
-  if (lhs == rhs && comparison == nullptr)
-    return true;
-
-  const auto *leftSignature = lhs->get_semantic_signature() != nullptr
-                                  ? lhs->get_semantic_signature()
-                                  : lhs;
-  const auto *rightSignature = rhs->get_semantic_signature() != nullptr
-                                   ? rhs->get_semantic_signature()
-                                   : rhs;
-  if (lhs->variantT() != rhs->variantT() ||
-      lhs->get_has_ellipses() != rhs->get_has_ellipses() ||
-      lhs->get_has_prototype() != rhs->get_has_prototype() ||
-      leftSignature->get_exception_specification_kind() !=
-          rightSignature->get_exception_specification_kind() ||
-      leftSignature->get_exception_specification_type_pack_expansions() !=
-          rightSignature->get_exception_specification_type_pack_expansions() ||
-      leftSignature->get_exception_specification_source() !=
-          rightSignature->get_exception_specification_source() ||
-      leftSignature->get_exception_specification_pattern() !=
-          rightSignature->get_exception_specification_pattern())
+// Whether two functions have the same parameters and results.
+bool equivalentSignature(const SgFunctionType *lhs, const SgFunctionType *rhs,
+                         const TemplateExpressionComparison *comparison) {
+  if (lhs->get_has_ellipses() != rhs->get_has_ellipses() ||
+      lhs->get_has_prototype() != rhs->get_has_prototype())
     return false;
-  if (const auto *left = isSgMemberFunctionType(lhs)) {
-    const auto *right = isSgMemberFunctionType(rhs);
-    ROSE_ASSERT(right != nullptr);
-    if (left->get_mfunc_specifier() != right->get_mfunc_specifier())
-      return false;
-    SgType *leftClass = left->get_class_type();
-    SgType *rightClass = right->get_class_type();
-    if (leftClass != rightClass &&
-        (leftClass == nullptr || rightClass == nullptr ||
-         !equivalentType(leftClass, rightClass, comparison)))
-      return false;
-  }
   if (!equivalentType(lhs->get_return_type(), rhs->get_return_type(),
                       comparison))
     return false;
@@ -28899,6 +28867,26 @@ bool equivalentFunctionType(const SgFunctionType *lhs,
                         comparison))
       return false;
   }
+  return true;
+}
+
+bool equivalentExceptions(const SgFunctionType *lhs, const SgFunctionType *rhs,
+                          const TemplateExpressionComparison *comparison) {
+  const auto *leftSignature = lhs->get_semantic_signature() != nullptr
+                                  ? lhs->get_semantic_signature()
+                                  : lhs;
+  const auto *rightSignature = rhs->get_semantic_signature() != nullptr
+                                   ? rhs->get_semantic_signature()
+                                   : rhs;
+  if (leftSignature->get_exception_specification_kind() !=
+          rightSignature->get_exception_specification_kind() ||
+      leftSignature->get_exception_specification_type_pack_expansions() !=
+          rightSignature->get_exception_specification_type_pack_expansions() ||
+      leftSignature->get_exception_specification_source() !=
+          rightSignature->get_exception_specification_source() ||
+      leftSignature->get_exception_specification_pattern() !=
+          rightSignature->get_exception_specification_pattern())
+    return false;
   const auto &leftExceptions =
       leftSignature->get_exception_specification_types();
   const auto &rightExceptions =
@@ -28922,6 +28910,39 @@ bool equivalentFunctionType(const SgFunctionType *lhs,
       return false;
   }
   return true;
+}
+
+// Whether two functions are members of the same class, or both of none.
+bool haveSameClass(const SgFunctionType *lhs, const SgFunctionType *rhs,
+                   const TemplateExpressionComparison *comparison) {
+  if (lhs->variantT() != rhs->variantT())
+    return false;
+  if (const auto *left = isSgMemberFunctionType(lhs)) {
+    const auto *right = isSgMemberFunctionType(rhs);
+    ROSE_ASSERT(right != nullptr);
+    if (left->get_mfunc_specifier() != right->get_mfunc_specifier())
+      return false;
+    SgType *leftClass = left->get_class_type();
+    SgType *rightClass = right->get_class_type();
+    if (leftClass != rightClass &&
+        (leftClass == nullptr || rightClass == nullptr ||
+         !equivalentType(leftClass, rightClass, comparison)))
+      return false;
+  }
+  return true;
+}
+
+bool equivalentFunctionType(const SgFunctionType *lhs,
+                            const SgFunctionType *rhs,
+                            const TemplateExpressionComparison *comparison) {
+  ROSE_ASSERT(lhs != NULL);
+  ROSE_ASSERT(rhs != NULL);
+  if (lhs == rhs && comparison == nullptr)
+    return true;
+
+  return haveSameClass(lhs, rhs, comparison) &&
+         equivalentSignature(lhs, rhs, comparison) &&
+         equivalentExceptions(lhs, rhs, comparison);
 }
 } // namespace
 
@@ -30196,11 +30217,41 @@ CxxTopLevelCvType exactCxxTopLevelCvType(const SgType *type) {
   return result;
 }
 
+bool exactCxxFunctionConversion(const SgFunctionType *source,
+                                const SgFunctionType *target) {
+  // The name of a static member function has the type of its declaration, which
+  // is that of a member function.
+  const auto *member = isSgMemberFunctionType(source);
+  const bool isStatic = member != nullptr &&
+                        isSgMemberFunctionType(target) == nullptr &&
+                        member->get_mfunc_specifier() == 0;
+  // Every function converts to a type that says nothing about exceptions.
+  return (isStatic || haveSameClass(source, target, nullptr)) &&
+         equivalentSignature(source, target, nullptr) &&
+         (target->get_exception_specification_kind() ==
+              SgFunctionType::e_exception_none ||
+          equivalentExceptions(source, target, nullptr));
+}
+
 bool exactCxxTemplateArgumentBaseTypeMatch(const SgType *source,
                                            const SgType *target) {
-  return source != nullptr && target != nullptr &&
-         (SageInterface::cxxSourceTypeMatchesSemanticType(source, target) ||
-          SageInterface::isEquivalentType(source, target));
+  if (source == nullptr || target == nullptr)
+    return false;
+  if (SageInterface::cxxSourceTypeMatchesSemanticType(source, target) ||
+      SageInterface::isEquivalentType(source, target))
+    return true;
+  const auto *sourceMember = isSgPointerMemberType(source);
+  const auto *targetMember = isSgPointerMemberType(target);
+  if (sourceMember != nullptr && targetMember != nullptr &&
+      SageInterface::isEquivalentType(sourceMember->get_class_type(),
+                                      targetMember->get_class_type())) {
+    source = sourceMember->get_base_type();
+    target = targetMember->get_base_type();
+  }
+  const auto *sourceFunction = isSgFunctionType(source);
+  const auto *targetFunction = isSgFunctionType(target);
+  return sourceFunction != nullptr && targetFunction != nullptr &&
+         exactCxxFunctionConversion(sourceFunction, targetFunction);
 }
 
 bool exactCxxQualificationConversion(const SgType *source,
