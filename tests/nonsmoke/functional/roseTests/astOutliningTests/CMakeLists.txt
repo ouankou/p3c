@@ -1200,9 +1200,9 @@ endforeach()
 unset(_name)
 unset(_flags)
 
-# Local types among template arguments, and member templates of class templates.
-# The classic way can't pass these types.
-foreach(_test IN ITEMS local_type_arguments member_templates)
+# Local types among template arguments, and member templates and pointers to
+# members of class templates.  The classic way can't pass these types.
+foreach(_test IN ITEMS local_type_arguments member_pointers member_templates)
   foreach(_mode IN ITEMS default temp_variable parameter_wrapper
       structure_wrapper new_file)
     set(_name rex_outliner_${_test}_${_mode})

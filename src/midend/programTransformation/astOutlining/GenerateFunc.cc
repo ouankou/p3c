@@ -1882,8 +1882,7 @@ static bool isExactAdjustedParameterTypePair(SgType *semanticType,
              adjustedParameterType(sourceType), semanticType);
 }
 
-SgType *Outliner::exactCapturedVariableSourceType(
-    const SgInitializedName *initializedName) {
+static SgType *writtenType(const SgInitializedName *initializedName) {
   ROSE_ASSERT(initializedName != NULL);
   SgType *semanticType = initializedName->get_type();
   ROSE_ASSERT(semanticType != NULL);
@@ -1963,6 +1962,34 @@ SgType *Outliner::exactCapturedVariableSourceType(
     ROSE_ABORT();
   }
   return syntaxType;
+}
+
+// Whether a type contains a written name of a class, as `Box` in `int Box::*`,
+// that is only right where the source has it
+static bool namesClassOfMember(SgType *type) {
+  while (type != nullptr) {
+    if (isSgPointerMemberType(type))
+      return true;
+    if (auto *pointer = isSgPointerType(type))
+      type = pointer->get_base_type();
+    else if (auto *reference = isSgReferenceType(type))
+      type = reference->get_base_type();
+    else if (auto *reference = isSgRvalueReferenceType(type))
+      type = reference->get_base_type();
+    else if (auto *modified = isSgModifierType(type))
+      type = modified->get_base_type();
+    else if (auto *array = isSgArrayType(type))
+      type = array->get_base_type();
+    else
+      return false;
+  }
+  return false;
+}
+
+SgType *
+Outliner::exactCapturedVariableSourceType(const SgInitializedName *variable) {
+  SgType *type = writtenType(variable);
+  return namesClassOfMember(type) ? nullptr : type;
 }
 
 // The object a pointer to a variable of this type addresses: a reference
@@ -4284,6 +4311,7 @@ public:
       member->set_source_class_type_qualification_present(false);
       member->set_source_class_type_global_qualification(false);
       member->get_source_class_type_qualification_tokens().clear();
+      member->set_source_class_type_is_unqualified_injected_name(false);
       return member;
     }
     SgType *base = nullptr;
