@@ -299,26 +299,19 @@ const char *Outliner::unsupportedCode(const SgStatement *statement) {
   // it consist of the names of its parameters.
   const bool uses_object =
       !NodeQuery::querySubTree(region, V_SgThisExp).empty();
-  for (auto *scope = isSgClassDefinition(function->get_scope());
+  for (auto *scope = isSgClassDefinition(
+           ASTtools::outermostFunction(function)->get_scope());
        scope != nullptr;
        scope = isSgClassDefinition(scope->get_declaration()->get_scope())) {
     auto *record = isSgTemplateClassDeclaration(scope->get_declaration());
     if (record == nullptr)
       continue;
-    const bool specializes =
-        !record->get_templateSpecializationArguments().empty();
-    const SgTemplateParameterPtrList names =
-        templateParametersIn(function, record);
-    for (size_t index = 0; index < names.size(); ++index) {
-      const std::string name = ASTtools::templateParameterName(names[index]);
-      if (uses_object && !specializes && name.empty())
+    if (!uses_object || !record->get_templateSpecializationArguments().empty())
+      continue;
+    for (SgTemplateParameter *parameter :
+         templateParametersIn(function, record))
+      if (ASTtools::templateParameterName(parameter).empty())
         return "the object of a class template with an unnamed parameter";
-      if (specializes &&
-          ASTtools::templateParameterName(
-              record->get_templateParameters().at(index)) != name)
-        return "a member function that renames the parameters of a partial "
-               "specialization";
-    }
   }
   return nullptr;
 }

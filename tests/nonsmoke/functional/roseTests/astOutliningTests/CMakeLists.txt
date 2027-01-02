@@ -1172,10 +1172,10 @@ unset(_name)
 unset(_flags)
 
 # Members of classes that are named without an object, types like decltype(x),
-# arguments such as `flag ? first : second` for reference parameters, and types
-# without a name
+# arguments such as `flag ? first : second` for reference parameters, types
+# without a name, and functions that rename the parameters of their class
 foreach(_test IN ITEMS member_names deduced_types reference_arguments
-    unnamed_types)
+    renamed_parameters unnamed_types)
   foreach(_mode IN ITEMS default enable_classic temp_variable parameter_wrapper
       structure_wrapper new_file)
     set(_name rex_outliner_${_test}_${_mode})
