@@ -3481,6 +3481,10 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
   }
 
   if (auto array_loc = type_loc.getAs<clang::ArrayTypeLoc>()) {
+    SgType *element_type =
+        requireExactType(buildTypeFromTypeLoc(array_loc.getElementLoc()),
+                         "array-element-typeloc", array_loc.getTypePtr());
+    SgExpression *index = nullptr;
     if (clang::Expr *bound = array_loc.getSizeExpr()) {
       clang::Expr *converted_bound = bound;
       if (const auto *dependent =
@@ -3496,11 +3500,7 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
                   converted_bound->IgnoreParenImpCasts() ==
                       bound->IgnoreParenImpCasts());
       bound = converted_bound;
-      SgType *element_type =
-          requireExactType(buildTypeFromTypeLoc(array_loc.getElementLoc()),
-                           "array-element-typeloc", array_loc.getTypePtr());
-      SgExpression *index =
-          prepareExpressionForAttachment(isSgExpression(Traverse(bound)));
+      index = prepareExpressionForAttachment(isSgExpression(Traverse(bound)));
       requireExactType(index->get_type(), "array-bound-typeloc",
                        array_loc.getTypePtr());
       if (auto *constant = llvm::dyn_cast<clang::ConstantArrayType>(
@@ -3510,14 +3510,14 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
         index->set_parent(extent);
         index = extent;
       }
-      SgArrayType *array = SageBuilder::buildArrayType(element_type, index);
-      array->set_is_variable_length_array(
-          array_loc.getTypePtr()->isVariableArrayType());
-      SgType *written_array = array;
-      if (array_loc.getTypePtr()->getIndexTypeQualifiers().hasRestrict())
-        written_array = SageBuilder::buildRestrictType(written_array);
-      return finalize_spelled_type(written_array);
     }
+    SgArrayType *array = SageBuilder::buildArrayType(element_type, index);
+    array->set_is_variable_length_array(
+        array_loc.getTypePtr()->isVariableArrayType());
+    SgType *written_array = array;
+    if (array_loc.getTypePtr()->getIndexTypeQualifiers().hasRestrict())
+      written_array = SageBuilder::buildRestrictType(written_array);
+    return finalize_spelled_type(written_array);
   }
 
   if (clang::AutoTypeLoc auto_loc = type_loc.getAs<clang::AutoTypeLoc>()) {
