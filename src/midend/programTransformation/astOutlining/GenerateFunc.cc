@@ -774,6 +774,13 @@ collectTypedefsFromType(SgType *type,
     return;
   }
 
+  if (auto *function = isSgFunctionType(type)) {
+    collectTypedefsFromType(function->get_return_type(), typedefs, seen);
+    for (SgType *parameter : function->get_arguments())
+      collectTypedefsFromType(parameter, typedefs, seen);
+    return;
+  }
+
   if (SgTypedefType *typedef_type = isSgTypedefType(type)) {
     SgTypedefDeclaration *typedef_decl =
         canonicalTypedefDeclaration(typedef_type->get_declaration());
@@ -806,6 +813,10 @@ collectExplicitTypeReferences(SgNode *root,
     SgNode *node = *i;
     if (SgInitializedName *initialized_name = isSgInitializedName(node))
       collectTypedefsFromType(initialized_name->get_type(), typedefs, seen);
+    if (auto *function = isSgFunctionDeclaration(node)) {
+      collectTypedefsFromType(function->get_type(), typedefs, seen);
+      collectTypedefsFromType(function->get_type_syntax(), typedefs, seen);
+    }
 
     // The moved outlined body can contain only a reference to a variable that
     // is reconstructed later as an outlined-function local.  Its typedef is
@@ -886,19 +897,6 @@ isCopiedClassTypedefBaseVisibleFromScope(SgTypedefDeclaration *typedef_decl,
   }
   return isScopeVisibleFromScope(base_decl->get_scope(), scope) &&
          Outliner::canBeWritten(typedef_decl->get_base_type());
-}
-
-static SgArrayType *getGlobalArrayType(const SgInitializedName *name) {
-  if (name == NULL || isSgGlobal(name->get_scope()) == NULL) {
-    return NULL;
-  }
-
-  return isSgArrayType(name->get_type()->stripType(SgType::STRIP_TYPEDEF_TYPE));
-}
-
-static SgType *buildCArrayDecayPointerType(SgArrayType *array_type) {
-  ROSE_ASSERT(array_type != NULL);
-  return SageBuilder::buildPointerType(array_type->get_base_type());
 }
 
 static bool isExactCArrayParameterDecay(SgType *source_type,
@@ -2623,11 +2621,11 @@ static SgVariableDeclaration *createUnpackDecl(
     orig_var_type = local_type_template_parameter;
     orig_var_source_type = NULL;
   }
-  SgArrayType *global_array_type = getGlobalArrayType(i_name);
+
   const bool use_cxx_reference_for_pointer_deref =
       SageInterface::is_Cxx_language() &&
       (Outliner::temp_variable || Outliner::useStructureWrapper) &&
-      isPointerDeref && global_array_type == NULL;
+      isPointerDeref;
   const bool use_cxx_capture_reference =
       SageInterface::is_Cxx_language() && Outliner::useStructureWrapper &&
       !isPointerDeref && !Outliner::isCapturePointer(i_name) &&
@@ -2663,22 +2661,7 @@ static SgVariableDeclaration *createUnpackDecl(
       // specially tweak the unpacking statement It is not allowed to create a
       // pointer to a reference type. So we use a pointer to its raw type
       // (stripped reference type) instead. use pointer dereferencing for some
-      if (global_array_type != NULL) {
-        local_type = buildCArrayDecayPointerType(global_array_type);
-        if (orig_var_source_type != NULL) {
-          SgArrayType *source_array =
-              isSgArrayType(orig_var_source_type->stripType(
-                  SgType::STRIP_TYPEDEF_TYPE | SgType::STRIP_MODIFIER_TYPE));
-          if (source_array == NULL) {
-            fprintf(stderr,
-                    "REX_OUTLINER_INVARIANT[unpack-source-type]: captured "
-                    "global array=%s has no exact source array type\n",
-                    i_name->get_name().getString().c_str());
-            ROSE_ABORT();
-          }
-          local_source_type = buildCArrayDecayPointerType(source_array);
-        }
-      } else if (SgReferenceType *rtype = isSgReferenceType(orig_var_type)) {
+      if (SgReferenceType *rtype = isSgReferenceType(orig_var_type)) {
         local_type = buildPointerType(rtype->get_base_type());
         if (orig_var_source_type != NULL) {
           SgReferenceType *source_reference =
@@ -2711,26 +2694,9 @@ static SgVariableDeclaration *createUnpackDecl(
       // the classic outlining will not use unpacking statement, but use the
       // parameters directly. So we can safely always use pointer dereferences
       // here
-      local_type = global_array_type != NULL
-                       ? buildCArrayDecayPointerType(global_array_type)
-                       : buildPointerType(orig_var_type);
-      if (orig_var_source_type != NULL) {
-        if (global_array_type != NULL) {
-          SgArrayType *source_array =
-              isSgArrayType(orig_var_source_type->stripType(
-                  SgType::STRIP_TYPEDEF_TYPE | SgType::STRIP_MODIFIER_TYPE));
-          if (source_array == NULL) {
-            fprintf(stderr,
-                    "REX_OUTLINER_INVARIANT[unpack-source-type]: captured "
-                    "global array=%s has no exact source array type\n",
-                    i_name->get_name().getString().c_str());
-            ROSE_ABORT();
-          }
-          local_source_type = buildCArrayDecayPointerType(source_array);
-        } else {
-          local_source_type = buildPointerType(orig_var_source_type);
-        }
-      }
+      local_type = buildPointerType(orig_var_type);
+      if (orig_var_source_type != NULL)
+        local_source_type = buildPointerType(orig_var_source_type);
     } else // C++ language
            // Rich's idea was to leverage C++'s reference type: two cases:
            //  a) for variables of reference type: no additional work
@@ -2869,20 +2835,14 @@ static SgVariableDeclaration *createUnpackDecl(
     //  type: addressOf (refType) == addressOf(baseType) So unpacking it to
     //  baseType*
     SgReferenceType *ref = isSgReferenceType(orig_var_type);
-    SgType *local_var_type_ptr =
-        global_array_type != NULL
-            ? local_type
-            : SageBuilder::buildPointerType(ref ? ref->get_base_type()
-                                                : orig_var_type);
+    SgType *local_var_type_ptr = SageBuilder::buildPointerType(
+        ref ? ref->get_base_type() : orig_var_type);
     ROSE_ASSERT(local_var_type_ptr);
     SgType *source_cast_type = local_var_type_ptr;
     if (orig_var_source_type != NULL) {
       SgReferenceType *source_ref = isSgReferenceType(orig_var_source_type);
-      source_cast_type = global_array_type != NULL
-                             ? local_source_type
-                             : SageBuilder::buildPointerType(
-                                   source_ref ? source_ref->get_base_type()
-                                              : orig_var_source_type);
+      source_cast_type = SageBuilder::buildPointerType(
+          source_ref ? source_ref->get_base_type() : orig_var_source_type);
       if (source_cast_type == NULL ||
           !SageInterface::cxxSourceTypeMatchesSemanticType(
               source_cast_type, local_var_type_ptr)) {
@@ -4766,6 +4726,34 @@ void Outliner::moveToFile(SgNode *tree, const Sg_File_Info *file) {
   }
 }
 
+// extern int count;  A block of a namespace declares what belongs to the
+// namespace.  The same declaration elsewhere names something else.
+static void requireDeclarationsOfScope(SgStatement *block,
+                                       SgScopeStatement *scope) {
+  for (SgNode *node :
+       NodeQuery::querySubTree(block, V_SgDeclarationStatement)) {
+    auto *declaration = isSgDeclarationStatement(node);
+    SgScopeStatement *owner = getLocalExternScope(declaration);
+    if (owner == nullptr || SgScopeStatement::isEquivalentScope(owner, scope))
+      continue;
+    auto *variable = isSgVariableDeclaration(declaration);
+    if (variable != nullptr && ASTtools::repeatsDeclarationOfFile(variable))
+      continue;
+    const Sg_File_Info *position = declaration->get_file_info();
+    std::cerr
+        << "REX_OUTLINER_UNSUPPORTED[namespace-declaration]: "
+        << position->get_physical_filename() << ":"
+        << position->get_physical_line() << ": '"
+        << (variable != nullptr
+                ? getFirstInitializedName(variable)->get_name().getString()
+                : SageInterface::get_name(declaration))
+        << "' is declared in a block but belongs to a namespace, and the "
+           "outlined function doesn't"
+        << std::endl;
+    ROSE_ABORT();
+  }
+}
+
 //! Create a function named 'func_name_str', with a parameter list from 'syms'
 SgFunctionDeclaration *Outliner::generateFunction(
     SgBasicBlock *s,             // block to be outlined
@@ -4788,6 +4776,7 @@ SgFunctionDeclaration *Outliner::generateFunction(
   ROSE_ASSERT(parameter_bindings.empty());
   ROSE_ASSERT(s && scope);
   ROSE_ASSERT(isValidOutliningScope(scope));
+  requireDeclarationsOfScope(s, scope);
 
   nameTemplateMembers(s);
 

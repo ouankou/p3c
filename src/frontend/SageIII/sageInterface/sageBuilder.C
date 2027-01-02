@@ -9619,6 +9619,8 @@ SgFunctionDeclaration *SageBuilder::buildNondefiningFunctionDeclaration(
     targetSyntaxType->set_parent(returnFunction);
     returnFunction->set_type_syntax(targetSyntaxType);
     returnFunction->set_type_syntax_is_available(true);
+    returnFunction->set_source_declarator_uses_wrapped_function_type(
+        funcdecl->get_source_declarator_uses_wrapped_function_type());
     targetSyntaxOwner.release();
   }
 

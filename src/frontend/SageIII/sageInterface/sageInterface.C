@@ -22335,6 +22335,24 @@ bool SageInterface::isExtern(SgDeclarationStatement *stmt) {
   return ((stmt->get_declarationModifier()).get_storageModifier()).isExtern();
 } // isExtern()
 
+SgScopeStatement *
+SageInterface::getLocalExternScope(SgDeclarationStatement *declaration) {
+  SgNode *parent = declaration->get_parent();
+  if (isSgDeclarationGroupStatement(parent) != nullptr)
+    parent = parent->get_parent();
+  if (isSgBasicBlock(parent) == nullptr)
+    return nullptr;
+  SgScopeStatement *scope = nullptr;
+  if (auto *variable = isSgVariableDeclaration(declaration))
+    scope = getFirstInitializedName(variable)->get_scope();
+  else if (isSgFunctionDeclaration(declaration) != nullptr)
+    scope = declaration->get_scope();
+  return isSgGlobal(scope) != nullptr ||
+                 isSgNamespaceDefinitionStatement(scope) != nullptr
+             ? scope
+             : nullptr;
+}
+
 //! Set a declaration as extern
 void SageInterface::setExtern(SgDeclarationStatement *stmt) {
   ROSE_ASSERT(stmt);
@@ -25634,7 +25652,8 @@ static ScopeSymbolMove requireCompatibleScopeSymbolTables(
     else if (auto *group = isSgDeclarationGroupStatement(statement)) {
       group->validate();
       for (auto *member : group->get_declarations()) {
-        ROSE_ASSERT(member->get_scope() == source);
+        ROSE_ASSERT(member->get_scope() == source ||
+                    SageInterface::getLocalExternScope(member) != nullptr);
         if (auto *variable = isSgVariableDeclaration(member))
           variables.push_back(variable);
       }
@@ -25675,6 +25694,9 @@ static ScopeSymbolMove requireCompatibleScopeSymbolTables(
   std::set<SgInitializedName *> names;
   for (auto *variable : variables) {
     requireExactPublishedDeclarationSymbol(variable, source);
+    // Its symbol stays in the namespace.
+    if (SageInterface::getLocalExternScope(variable) != nullptr)
+      continue;
     for (auto *name : variable->get_variables()) {
       const bool unique = names.insert(name).second;
       ROSE_ASSERT(unique && name->get_parent() == variable &&
@@ -25993,6 +26015,8 @@ static void moveOneStatement(SgScopeStatement *sourceBlock,
 
     case V_SgVariableDeclaration: {
       SgVariableDeclaration *varDecl = isSgVariableDeclaration(declaration);
+      if (SageInterface::getLocalExternScope(varDecl) != nullptr)
+        break;
       for (auto *init_name : varDecl->get_variables()) {
         if (init_name->get_structured_binding_scope() != nullptr) {
           ROSE_ASSERT(init_name->get_scope() == sourceBlock);
@@ -26026,9 +26050,13 @@ static void moveOneStatement(SgScopeStatement *sourceBlock,
         SgFunctionDeclaration *function = isSgFunctionDeclaration(member);
         SgTypedefDeclaration *typedef_declaration =
             isSgTypedefDeclaration(member);
+        const bool is_extern =
+            member != nullptr &&
+            SageInterface::getLocalExternScope(member) != nullptr;
         if (member == nullptr || member->get_parent() != group ||
-            member->get_scope() !=
-                (member->hasExplicitScope() ? sourceBlock : targetBlock) ||
+            (!is_extern &&
+             member->get_scope() !=
+                 (member->hasExplicitScope() ? sourceBlock : targetBlock)) ||
             (variable == nullptr && function == nullptr &&
              typedef_declaration == nullptr)) {
           fprintf(stderr,
@@ -26043,6 +26071,8 @@ static void moveOneStatement(SgScopeStatement *sourceBlock,
           ROSE_ABORT();
         }
 
+        if (is_extern)
+          continue;
         if (variable != nullptr) {
           if (variable->get_variables().size() != 1 ||
               variable->get_variables().front() == nullptr) {

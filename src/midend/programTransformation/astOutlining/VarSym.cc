@@ -419,6 +419,16 @@ void ASTtools::collectDefdVarSyms(const SgNode *s, VarSymSet_t &syms) {
     ROSE_ASSERT(*it != NULL);
 }
 
+bool ASTtools::repeatsDeclarationOfFile(SgVariableDeclaration *declaration) {
+  if (SageInterface::getLocalExternScope(declaration) == nullptr)
+    return false;
+  SgInitializedName *name = SageInterface::getFirstInitializedName(declaration);
+  while ((name = name->get_prev_decl_item()) != nullptr)
+    if (SageInterface::getLocalExternScope(name->get_declaration()) == nullptr)
+      return true;
+  return false;
+}
+
 void ASTtools::collectLocalVisibleVarSyms(const SgStatement *root,
                                           const SgStatement *target,
                                           VarSymSet_t &syms) {
@@ -438,7 +448,7 @@ void ASTtools::collectLocalVisibleVarSyms(const SgStatement *root,
         throw string("done");
       // The name in a constructor's initializer list declares nothing.
       if (isParameterOfNestedFunctionDeclaration(n) ||
-          isSgCtorInitializerList(n->get_parent()))
+          isSgCtorInitializerList(n->get_parent()) || repeatsDeclaration(n))
         return;
       getVarSyms(n, &syms_);
       // Liao, 12/18/2007
@@ -457,6 +467,13 @@ void ASTtools::collectLocalVisibleVarSyms(const SgStatement *root,
     }
 
   private:
+    static bool repeatsDeclaration(SgNode *node) {
+      if (isSgInitializedName(node) != nullptr)
+        node = node->get_parent();
+      auto *variable = isSgVariableDeclaration(node);
+      return variable != nullptr && repeatsDeclarationOfFile(variable);
+    }
+
     bool isParameterOfNestedFunctionDeclaration(const SgNode *n) const {
       const SgInitializedName *name = isSgInitializedName(n);
       if (name == NULL)
