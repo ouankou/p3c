@@ -1530,6 +1530,39 @@ static DeducedTypes collectDeducedTypes(SgBasicBlock *region,
   return results;
 }
 
+// Declarations of the same template have their own parameters.
+static SgTemplateParameter *canonicalParameter(SgTemplateParameter *parameter) {
+  SgTemplateParameter *canonical = parameter->get_canonicalNonTypeParameter();
+  return canonical != nullptr ? canonical : parameter;
+}
+
+// The parameter that replaces the one that a value names, or null
+static SgTemplateParameter *boundParameter(SgNode *node,
+                                           const SgCopyHelp &type_bindings) {
+  auto *value = isSgTemplateParameterVal(node);
+  if (value == nullptr)
+    return nullptr;
+  const auto &bound = type_bindings.get_copiedNodeMap();
+  const auto found =
+      bound.find(canonicalParameter(value->get_template_parameter()));
+  return found != bound.end() ? isSgTemplateParameter(found->second) : nullptr;
+}
+
+static bool namesBoundParameter(SgExpression *expression,
+                                const SgCopyHelp &type_bindings) {
+  const std::vector<SgNode *> nodes = ASTtools::writtenNodes(expression);
+  return std::any_of(nodes.begin(), nodes.end(), [&](SgNode *node) {
+    return boundParameter(node, type_bindings) != nullptr;
+  });
+}
+
+static void bindParameters(SgExpression *expression,
+                           const SgCopyHelp &type_bindings) {
+  for (SgNode *node : ASTtools::writtenNodes(expression))
+    if (SgTemplateParameter *parameter = boundParameter(node, type_bindings))
+      isSgTemplateParameterVal(node)->set_template_parameter(parameter);
+}
+
 // The bound of an array is a part of its type. Outside of the namespace or
 // class that declares them, its names need qualifiers.
 //   int values[size];  ->  int (&values)[n::size] = ...
@@ -1537,16 +1570,19 @@ static void copyArrayBounds(SgType *type, SgCopyHelp &type_bindings) {
   auto *array = isSgArrayType(type);
   if (array == nullptr || array->get_index() == nullptr ||
       type_bindings.get_copiedNodeMap().count(array) != 0 ||
-      !ASTtools::namesDeclaration(
-          array, [](SgDeclarationStatement *declaration) {
-            return isSgNamespaceDefinitionStatement(declaration->get_scope()) ||
-                   isSgClassDefinition(declaration->get_scope());
-          }))
+      (!namesBoundParameter(array->get_index(), type_bindings) &&
+       !ASTtools::namesDeclaration(
+           array, [](SgDeclarationStatement *declaration) {
+             return isSgNamespaceDefinitionStatement(
+                        declaration->get_scope()) ||
+                    isSgClassDefinition(declaration->get_scope());
+           })))
     return;
   for (SgType *part : array->get_base_type()->getInternalTypes())
     copyArrayBounds(part, type_bindings);
   SgExpression *bound = copyExpression(array->get_index());
   Outliner::forgetWrittenNames(bound);
+  bindParameters(bound, type_bindings);
   // Clang can't read `T (&values)[Pair<T, U>::size]` without parentheses.
   SgExpression *written = bound->get_originalExpressionTree();
   (written != nullptr ? written : bound)->set_need_paren(true);
@@ -2340,7 +2376,9 @@ static SgName allocateExactUnpackLocalName(const SgName &requestedName,
 static void bindRenamedParameters(const std::set<SgType *> &types,
                                   SgFunctionDeclaration *user,
                                   SgCopyHelp &type_bindings) {
-  for (auto *scope = isSgClassDefinition(user->get_scope()); scope != nullptr;
+  for (auto *scope =
+           isSgClassDefinition(ASTtools::outermostFunction(user)->get_scope());
+       scope != nullptr;
        scope = isSgClassDefinition(scope->get_declaration()->get_scope())) {
     auto *record = isSgTemplateClassDeclaration(scope->get_declaration());
     if (record == nullptr)
@@ -2356,7 +2394,7 @@ static void bindRenamedParameters(const std::set<SgType *> &types,
       auto *from_type = isSgTemplateType(from->get_type());
       auto *to_type = isSgTemplateType(to->get_type());
       if (from_type == nullptr || to_type == nullptr) {
-        type_bindings.insertCopiedNodePair(from, to);
+        type_bindings.insertCopiedNodePair(canonicalParameter(from), to);
         continue;
       }
       for (SgType *type : types) {
@@ -2371,18 +2409,31 @@ static void bindRenamedParameters(const std::set<SgType *> &types,
       }
     }
   }
+  for (SgType *type : types)
+    if (auto *array = isSgArrayType(type);
+        array != nullptr && array->get_index() != nullptr &&
+        namesBoundParameter(array->get_index(), type_bindings))
+      copyArrayBounds(array, type_bindings);
 }
 
-// Do the bindings replace a type in this argument?
-static bool isReplaced(const SgTemplateArgument *argument,
-                       const SgCopyHelp &type_bindings) {
-  std::set<SgType *> types;
+static void collectArgumentTypes(const SgTemplateArgument *argument,
+                                 std::set<SgType *> &types) {
   for (SgType *type : {argument->get_type(), argument->get_sourceSpelledType()})
     collectTypes(type, types);
   if (SgExpression *value = argument->get_expression())
     for (SgNode *node : ASTtools::writtenNodes(value))
       for (const auto &member : node->returnDataMemberPointers())
         collectTypes(isSgType(member.first), types);
+}
+
+// Do the bindings replace a type in this argument?
+static bool isReplaced(const SgTemplateArgument *argument,
+                       const SgCopyHelp &type_bindings) {
+  if (argument->get_expression() != nullptr &&
+      namesBoundParameter(argument->get_expression(), type_bindings))
+    return true;
+  std::set<SgType *> types;
+  collectArgumentTypes(argument, types);
   const auto &bound = type_bindings.get_copiedNodeMap();
   return std::any_of(types.begin(), types.end(), [&bound](SgType *type) {
     const auto found = bound.find(type);
@@ -2394,6 +2445,16 @@ static void forgetQualifier(SgTemplateArgument *argument) {
   argument->set_source_type_qualification_present(false);
   argument->set_source_type_global_qualification(false);
   argument->get_source_type_qualification_tokens().clear();
+}
+
+static void bindArgument(SgTemplateArgument *argument,
+                         SgCopyHelp &type_bindings) {
+  if (!isReplaced(argument, type_bindings))
+    return;
+  Outliner::projectTypes(argument, type_bindings);
+  if (SgExpression *value = argument->get_expression())
+    bindParameters(value, type_bindings);
+  forgetQualifier(argument);
 }
 
 // Binds a name such as `box<item>::row` to one with other template arguments if
@@ -2411,15 +2472,17 @@ static SgNonrealDecl *bindArguments(SgNonrealDecl *name,
   if (!done.insert(name).second)
     return nullptr;
   const SgTemplateArgumentPtrList &written = name->get_tpl_args();
-  for (const SgTemplateArgument *argument : written) {
+  auto bindNamesIn = [&](SgType *type) {
     std::set<SgType *> types;
-    for (SgType *type :
-         {argument->get_type(), argument->get_sourceSpelledType()})
-      collectTypes(type, types);
-    for (SgType *type : types)
-      if (auto *use = isSgNonrealType(type))
+    collectTypes(type, types);
+    for (SgType *part : types)
+      if (auto *use = isSgNonrealType(part))
         bindArguments(isSgNonrealDecl(use->get_declaration()), type_bindings,
                       done);
+  };
+  for (const SgTemplateArgument *argument : written) {
+    bindNamesIn(argument->get_type());
+    bindNamesIn(argument->get_sourceSpelledType());
   }
   SgNonrealDecl *qualifier = qualifierOf(name);
   if (qualifier != nullptr)
@@ -2434,21 +2497,45 @@ static SgNonrealDecl *bindArguments(SgNonrealDecl *name,
   for (const SgTemplateArgument *argument : written) {
     SgTemplateArgument *copy = SageInterface::deepCopy(argument);
     SageInterface::removeSourcePositions(copy);
-    Outliner::projectTypes(copy, type_bindings);
-    if (isReplaced(argument, type_bindings))
-      forgetQualifier(copy);
+    bindArgument(copy, type_bindings);
     arguments.push_back(copy);
+  }
+  // What a use of an alias template means
+  SgType *aliased_type = name->get_type()->get_aliased_type();
+  if (aliased_type != nullptr) {
+    bindNamesIn(aliased_type);
+    aliased_type =
+        SageInterface::materializeTypeWithCopyMap(aliased_type, type_bindings);
   }
   SgNonrealType *result = SageBuilder::buildSemanticNonrealType(
       name->get_name(),
       qualifier != nullptr ? qualifier->get_nonreal_decl_scope()
                            : name->get_scope(),
-      arguments.empty() ? nullptr : &arguments,
-      name->get_templateDeclaration());
+      Outliner::isTemplateId(name) ? &arguments : nullptr,
+      name->get_templateDeclaration(), aliased_type);
   auto *declaration = isSgNonrealDecl(result->get_declaration());
   declaration->set_has_template_keyword(name->get_has_template_keyword());
+  if (qualifier == nullptr)
+    declaration->set_source_elaboration_kind(
+        name->get_source_elaboration_kind());
   type_bindings.insertCopiedNodePair(name->get_type(), result);
   return declaration;
+}
+
+void Outliner::renameParameters(SgTemplateArgumentPtrList &arguments,
+                                SgFunctionDeclaration *user) {
+  std::set<SgType *> types;
+  for (SgTemplateArgument *argument : arguments)
+    collectArgumentTypes(argument, types);
+  SgTreeCopy type_bindings;
+  bindRenamedParameters(types, user, type_bindings);
+  std::set<SgNonrealDecl *> done;
+  for (SgType *type : types)
+    if (auto *use = isSgNonrealType(type))
+      bindArguments(isSgNonrealDecl(use->get_declaration()), type_bindings,
+                    done);
+  for (SgTemplateArgument *argument : arguments)
+    bindArgument(argument, type_bindings);
 }
 
 // All types that a region uses, with those that `decltype` and `typeof` stand

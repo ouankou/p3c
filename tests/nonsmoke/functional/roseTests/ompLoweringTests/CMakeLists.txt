@@ -351,7 +351,6 @@ set(_omp_unsupported_clause_cases
   "template_pack_values|line 4: a function parameter pack from outside of the region|cpp"
   "template_template_parameter|line 8: a variable with the type of a template template parameter that is declared|cpp"
   "template_packs|line 4: a template with several parameter packs|cpp"
-  "template_renamed|line 8: a member function that renames the parameters of a partial specialization|cpp"
   "template_unnamed|line 5: the object of a class template with an unnamed parameter|cpp")
 foreach(_case IN LISTS _omp_unsupported_clause_cases)
   string(REPLACE "|" ";" _fields "${_case}")

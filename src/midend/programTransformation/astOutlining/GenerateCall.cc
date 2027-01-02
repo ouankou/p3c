@@ -202,6 +202,8 @@ static void appendExplicitTemplateArguments(
       }
       argument = SageBuilder::buildTemplateArgument(
           SageInterface::typeForNewOwner(local_type_entry->argument));
+      SgTemplateArgumentPtrList written = {argument};
+      Outliner::renameParameters(written, call_function);
     } else {
       SgInitializedName *value = param->get_initializedName();
       if (param->get_parameterType() ==
@@ -358,6 +360,8 @@ static SgNonrealDecl *copyCompleteName(SgNonrealDecl *use,
   SgTemplateArgumentPtrList arguments;
   for (SgTemplateArgument *argument : use->get_tpl_args())
     arguments.push_back(copyArgument(argument));
+  if (user != nullptr)
+    Outliner::renameParameters(arguments, user);
   SgScopeStatement *scope =
       outer != nullptr
           ? copyCompleteName(outer, user, add_namespaces)
@@ -487,6 +491,8 @@ static SgNonrealDecl *buildDependentUse(SgNonrealDecl *use,
   SgTemplateArgumentPtrList arguments;
   for (SgTemplateArgument *argument : use->get_tpl_args())
     arguments.push_back(copyArgument(argument));
+  if (user != nullptr)
+    Outliner::renameParameters(arguments, user);
   target = targetInScope(use, scope);
   SgNonrealDecl *result = buildName(use->get_name(), scope, &arguments, target,
                                     aliasedType(use, user));
@@ -530,6 +536,8 @@ SgNonrealDecl *Outliner::buildDependentName(SgDeclarationStatement *declaration,
     appendExplicitTemplateArguments(
         templateParametersIn(user, class_template), arguments,
         ExplicitTemplateArgumentSurface::semantic_declaration, scope, {});
+  else if (user != nullptr)
+    renameParameters(arguments, user);
   // The name of a partial specialization contains its arguments.
   SgName name = class_template->get_templateName();
   if (name.is_null())

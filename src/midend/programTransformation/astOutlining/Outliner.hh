@@ -651,6 +651,10 @@ SgType *exactCapturedVariableSourceType(const SgInitializedName *variable);
 SgTemplateParameterPtrList
 templateParametersIn(SgFunctionDeclaration *user,
                      SgTemplateClassDeclaration *record);
+//! Gives the template parameters of the classes around a function the names
+//! that they have in it, in arguments that no one else uses.
+void renameParameters(SgTemplateArgumentPtrList &arguments,
+                      SgFunctionDeclaration *user);
 /*!
  *  \brief Returns the dependent name that a class template, or a class, enum or
  *  other name inside it, has outside of that template, such as
