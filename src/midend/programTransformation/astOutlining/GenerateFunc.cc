@@ -883,7 +883,8 @@ isCopiedClassTypedefBaseVisibleFromScope(SgTypedefDeclaration *typedef_decl,
             static_cast<void *>(root_type));
     ROSE_ABORT();
   }
-  return isScopeVisibleFromScope(base_decl->get_scope(), scope);
+  return isScopeVisibleFromScope(base_decl->get_scope(), scope) &&
+         Outliner::canBeWritten(typedef_decl->get_base_type());
 }
 
 static SgArrayType *getGlobalArrayType(const SgInitializedName *name) {
@@ -968,6 +969,31 @@ static bool isUnnamedParameter(SgType *type) {
   return parameter != nullptr && parameter->get_name().is_null();
 }
 
+static bool isUnnamed(SgDeclarationStatement *declaration) {
+  if (auto *record = isSgClassDeclaration(declaration))
+    return record->get_isUnNamed();
+  auto *enumeration = isSgEnumDeclaration(declaration);
+  return enumeration != nullptr && enumeration->get_isUnNamed();
+}
+
+// Whether a name, such as `std::set<T, decltype(compare)>`, has an argument
+// that leads to a type without a name.  Only the source can name such a type.
+static bool dependsOnUnnamedType(SgDeclarationStatement *declaration) {
+  while (declaration != nullptr) {
+    for (SgTemplateArgument *argument :
+         ASTtools::allTemplateArguments(declaration))
+      if (argument->get_type() != nullptr &&
+          ASTtools::namesDeclaration(
+              argument->get_type(), [](SgDeclarationStatement *part) {
+                return isUnnamed(part) || dependsOnUnnamedType(part);
+              }))
+        return true;
+    auto *owner = isSgClassDefinition(declaration->get_scope());
+    declaration = owner != nullptr ? owner->get_declaration() : nullptr;
+  }
+  return false;
+}
+
 bool Outliner::canBeWritten(SgType *type) {
   std::set<SgType *> parts, named;
   collectTypes(type, parts);
@@ -978,11 +1004,12 @@ bool Outliner::canBeWritten(SgType *type) {
   return std::none_of(parts.begin(), parts.end(), [&](SgType *part) {
     if (named.count(part) != 0)
       return false;
-    if (auto *record = isSgClassType(part))
-      return isSgClassDeclaration(record->get_declaration())->get_isUnNamed();
-    if (auto *enumeration = isSgEnumType(part))
-      return isSgEnumDeclaration(enumeration->get_declaration())
-          ->get_isUnNamed();
+    if (auto *name = isSgNamedType(part)) {
+      SgDeclarationStatement *declaration = name->get_declaration();
+      if (auto *use = isSgNonrealDecl(declaration))
+        declaration = use->get_templateDeclaration();
+      return isUnnamed(declaration) || dependsOnUnnamedType(declaration);
+    }
     return isSgAutoType(part) != nullptr ||
            isSgTypeDependent(part) != nullptr || isUnnamedParameter(part);
   });
@@ -1530,24 +1557,6 @@ static void prepareLocalTypedefAliases(SgFunctionDeclaration *func,
   }
 }
 
-// The qualifier for the members of a scope; tells whether it begins with the
-// global scope.
-static bool qualifierForMembers(SgScopeStatement *scope, SgStringList &tokens) {
-  while (true) {
-    SgDeclarationStatement *owner = nullptr;
-    if (auto *space = isSgNamespaceDefinitionStatement(scope))
-      owner = space->get_namespaceDeclaration();
-    else if (auto *record = isSgClassDefinition(scope))
-      owner = record->get_declaration();
-    else
-      return isSgGlobal(scope) != nullptr;
-    auto *space = isSgNamespaceDeclarationStatement(owner);
-    if (space == nullptr || !space->get_isUnnamedNamespace())
-      tokens.insert(tokens.begin(), SageInterface::get_name(owner) + "::");
-    scope = owner->get_scope();
-  }
-}
-
 // The name of a function or variable with written template arguments gets the
 // qualifier from the global scope on. Name qualification finds it by the number
 // of scopes.
@@ -1556,7 +1565,8 @@ static void writeQualifier(SgNonrealRefExp *name) {
       name->get_resolved_function_declaration();
   if (declaration == nullptr)
     declaration = name->get_resolved_variable_declaration();
-  if (declaration == nullptr || name->get_explicit_global_qualification())
+  if (declaration == nullptr || name->get_explicit_global_qualification() ||
+      dependsOnUnnamedType(declaration))
     return;
   if (auto *function = isSgFunctionDeclaration(declaration))
     if (SageInterface::isHiddenFriend(function))
@@ -3983,6 +3993,7 @@ public:
       // The arguments of a template belong to its name.
       if (isSgTemplateClassDeclaration(target) != nullptr ||
           isSgTemplateTypedefDeclaration(target) != nullptr ||
+          dependsOnUnnamedType(target) ||
           Outliner::isCompleteName(isSgNonrealDecl(use->get_declaration())))
         return type;
       if (auto *alias = isSgTypedefDeclaration(target))
@@ -4168,29 +4179,40 @@ nameMembersOfParameters(SgBasicBlock *region, SgFunctionDeclaration *function,
 }
 
 // Without written qualifiers, name qualification finds those that the new scope
-// needs.  A qualifier that begins with the global scope fits everywhere.
+// needs.  A qualifier that begins with the global scope fits everywhere.  Only
+// the one in the source leads to members of types without a name, as in
+// `decltype(variable)::type`.
 void Outliner::forgetWrittenNames(SgNode *root) {
   auto forgetReference = [](auto *use) {
-    if (use == nullptr || use->get_explicit_global_qualification())
+    if (use == nullptr || use->get_explicit_global_qualification() ||
+        dependsOnUnnamedType(findMemberName(use).owner))
       return;
     use->set_explicit_name_qualification_length(-1);
     use->set_explicit_name_qualification_tokens(SgStringList());
   };
-  auto forgetTypeName = [](auto *use) {
-    if (use == nullptr || use->get_explicit_global_qualification())
+  auto forgetTypeName = [](auto *use, SgType *type) {
+    if (use->get_explicit_global_qualification() || !canBeWritten(type))
       return;
     use->set_explicit_name_qualification_present(false);
     use->set_explicit_name_qualification_tokens(SgStringList());
     use->set_source_type_elaboration_kind(
         SgNonrealDecl::e_source_elaboration_unspecified);
   };
+  auto forgetKeyword = [](auto *use) {
+    if (use != nullptr && use->get_operand_type() != nullptr &&
+        canBeWritten(use->get_operand_type()))
+      use->set_source_type_elaboration_kind(
+          SgNonrealDecl::e_source_elaboration_unspecified);
+  };
   WrittenTypeResolver resolve_types;
   auto forgetArguments =
       [&resolve_types](const SgTemplateArgumentPtrList &arguments) {
         for (SgTemplateArgument *argument : arguments)
           if (!argument->get_source_type_global_qualification()) {
-            forgetQualifier(argument);
             argument->processDataMemberReferenceToPointers(&resolve_types);
+            if (argument->get_type() == nullptr ||
+                canBeWritten(argument->get_type()))
+              forgetQualifier(argument);
           }
       };
   std::set<SgType *> types;
@@ -4214,35 +4236,23 @@ void Outliner::forgetWrittenNames(SgNode *root) {
       if (auto *name = isSgNonrealRefExp(node))
         writeQualifier(name);
     }
-    if (auto *enumerator = isSgEnumVal(node)) {
-      forgetReference(enumerator);
-      // An enumerator of a scoped enum always needs the name of the enum.
-      SgEnumDeclaration *enumeration = enumerator->get_declaration();
-      if (enumeration->get_isScopedEnum()) {
-        SgStringList tokens;
-        enumerator->set_explicit_global_qualification(
-            qualifierForMembers(enumeration->get_scope(), tokens));
-        tokens.push_back(enumeration->get_name().getString() + "::");
-        enumerator->set_explicit_name_qualification_length(
-            static_cast<int>(tokens.size()));
-        enumerator->set_explicit_name_qualification_tokens(tokens);
-      }
-    }
+    forgetReference(isSgEnumVal(node));
     forgetReference(isSgFunctionRefExp(node));
     forgetReference(isSgTemplateFunctionRefExp(node));
-    forgetTypeName(isSgCastExp(node));
-    forgetTypeName(isSgConstructorInitializer(node));
-    forgetTypeName(isSgNewExp(node));
-    if (auto *size = isSgSizeOfOp(node))
-      size->set_source_type_elaboration_kind(
-          SgNonrealDecl::e_source_elaboration_unspecified);
-    if (auto *alignment = isSgAlignOfOp(node))
-      alignment->set_source_type_elaboration_kind(
-          SgNonrealDecl::e_source_elaboration_unspecified);
+    if (auto *cast = isSgCastExp(node))
+      forgetTypeName(cast, cast->get_source_type());
+    if (auto *constructor = isSgConstructorInitializer(node))
+      forgetTypeName(constructor, constructor->get_expression_type());
+    if (auto *allocation = isSgNewExp(node))
+      forgetTypeName(allocation, allocation->get_specified_type());
+    forgetKeyword(isSgSizeOfOp(node));
+    forgetKeyword(isSgAlignOfOp(node));
     if (auto *variable = isSgInitializedName(node)) {
-      variable->set_source_type_qualification_present(false);
-      variable->set_source_type_global_qualification(false);
-      variable->get_source_type_qualification_tokens().clear();
+      if (canBeWritten(variable->get_type())) {
+        variable->set_source_type_qualification_present(false);
+        variable->set_source_type_global_qualification(false);
+        variable->get_source_type_qualification_tokens().clear();
+      }
       // Only what a constructor's initializer names and compound literals keep
       // a written type that is the actual one.
       auto *aggregate = isSgAggregateInitializer(variable->get_initializer());
@@ -4255,22 +4265,28 @@ void Outliner::forgetWrittenNames(SgNode *root) {
         variable->set_cxx_source_type(nullptr);
     }
     if (auto *alias = isSgTypedefDeclaration(node)) {
-      alias->set_source_base_type_qualification_present(false);
-      alias->set_source_base_type_global_qualification(false);
-      alias->get_source_base_type_qualification_tokens().clear();
+      if (canBeWritten(alias->get_base_type())) {
+        alias->set_source_base_type_qualification_present(false);
+        alias->set_source_base_type_global_qualification(false);
+        alias->get_source_base_type_qualification_tokens().clear();
+      }
       // A type that the declaration itself defines stays its own.
       auto *named = isSgNamedType(alias->get_base_type());
       if (named != nullptr &&
           !alias->get_typedefBaseTypeContainsDefiningDeclaration())
         alias->set_declaration(named->get_declaration());
     }
-    if (auto *function = isSgFunctionDeclaration(node)) {
+    if (auto *function = isSgFunctionDeclaration(node);
+        function != nullptr &&
+        canBeWritten(function->get_orig_return_type())) {
       function->set_source_return_type_qualification_present(false);
       function->set_source_return_type_global_qualification(false);
       function->get_source_return_type_qualification_tokens().clear();
     }
     if (auto *record = isSgClassDefinition(node))
       for (SgBaseClass *base : record->get_inheritances()) {
+        if (!canBeWritten(base->get_source_type()))
+          continue;
         base->set_source_type_qualification_present(false);
         base->set_source_type_global_qualification(false);
         base->get_source_type_qualification_tokens().clear();
