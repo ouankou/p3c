@@ -26169,8 +26169,8 @@ static void moveClosureScopes(SgScopeStatement *targetBlock,
 
 // The parameters of a written prototype, as in `int (*f)(int n)`, belong to the
 // scope around it.  The traversal of the AST doesn't visit the types.
-static void movePrototypeScopes(SgScopeStatement *sourceBlock,
-                                SgScopeStatement *targetBlock) {
+void SageInterface::movePrototypeScopes(SgScopeStatement *sourceBlock,
+                                        SgScopeStatement *targetBlock) {
   struct Visitor : public ROSE_VisitTraversal {
     SgScopeStatement *source, *target;
     void visit(SgNode *node) override {
@@ -26245,7 +26245,7 @@ void moveDeclarationsBetweenScopes(T1 *sourceBlock, T2 *targetBlock) {
     moveOneStatement(sourceBlock, targetBlock, *i);
     moveClosureScopes(targetBlock, *i);
   } // end for
-  movePrototypeScopes(sourceBlock, targetBlock);
+  SageInterface::movePrototypeScopes(sourceBlock, targetBlock);
   moveDeclarationScopes(sourceBlock, targetBlock);
 
   // Remove the statements in the sourceBlock
@@ -26302,7 +26302,7 @@ void moveStatementsBetweenScopes(T1 *sourceBlock, T2 *targetBlock) {
     moveOneStatement(sourceBlock, targetBlock, *i);
     moveClosureScopes(targetBlock, *i);
   } // end for
-  movePrototypeScopes(sourceBlock, targetBlock);
+  SageInterface::movePrototypeScopes(sourceBlock, targetBlock);
   moveDeclarationScopes(sourceBlock, targetBlock);
 
   // Remove the statements in the sourceBlock

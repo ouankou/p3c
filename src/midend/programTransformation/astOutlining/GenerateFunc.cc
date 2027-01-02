@@ -1557,7 +1557,10 @@ static void copyArrayBounds(SgType *type, SgCopyHelp &type_bindings) {
   type_bindings.insertCopiedNodePair(array, copy);
 }
 
-static void bindType(SgType *type, SgType *result, SgCopyHelp &type_bindings) {
+using Outliner::bindType;
+
+void Outliner::bindType(SgType *type, SgType *result,
+                        SgCopyHelp &type_bindings) {
   type_bindings.insertCopiedNodePair(type, result);
   // The result isn't a copy of the type.  Several can share it.
   if (type_bindings.get_copiedNodeMap().count(result) == 0)

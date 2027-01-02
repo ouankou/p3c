@@ -932,7 +932,9 @@ private:
 
   void makeExternal(SgDeclarationStatement *declaration) const {
     SgDeclarationModifier &modifier = declaration->get_declarationModifier();
-    modifier.get_storageModifier().setDefault();
+    // extern int counter;  in a block names the static variable, too.
+    if (modifier.get_storageModifier().isStatic())
+      modifier.get_storageModifier().setDefault();
     if (is_hidden)
       modifier.set_gnu_attribute_visibility(
           SgDeclarationModifier::e_hidden_visibility);
@@ -964,16 +966,24 @@ private:
               !isInNamespace(other->get_scope()) ||
               !SgScopeStatement::isEquivalentScope(other->get_scope(), scope))
             continue;
-          makeExternal(declaration);
           SgDeclarationGroupStatement *group =
               OmpSupport::getVariableGroup(declaration);
+          // extern int counter, other;  in a block can name other variables.
+          if (group != nullptr && getLocalExternScope(declaration) != nullptr) {
+            OmpSupport::separateDeclarations(group);
+            group = nullptr;
+          }
+          makeExternal(declaration);
           if (group != nullptr)
             makeExternal(group);
           if (!is_Cxx_language())
             other->set_register_name_string(symbol);
           else if (is_first)
             addTag(other);
-          is_first = false;
+          // The file doesn't write functions of these lists either.
+          if (getEnclosingNode<SgAuxiliaryDeclarationList>(declaration) ==
+              nullptr)
+            is_first = false;
           if (is_inline) {
             if (group != nullptr)
               OmpSupport::separateDeclarations(group);

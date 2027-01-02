@@ -240,6 +240,10 @@ copyFunctionSignature(const SgFunctionType *specification, SgType *returnType,
 //! function, with the complete signature of the given type
 ROSE_DLL_API SgFunctionType *buildFunctionType(const SgFunctionType *type);
 
+//! The type itself, without the parameter names and default arguments that a
+//! declaration writes in a function type.
+ROSE_DLL_API SgType *typeWithoutPrototype(SgType *type);
+
 //! Build function type from return type and parameter list
 ROSE_DLL_API SgFunctionType *
 buildFunctionType(SgType *return_type, SgFunctionParameterList *argList);

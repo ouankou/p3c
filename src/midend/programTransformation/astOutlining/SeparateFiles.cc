@@ -296,6 +296,116 @@ bool isGenerated(const SgDeclarationStatement *declaration) {
          isSgTemplateClassDeclaration(declaration) == nullptr;
 }
 
+// The statement with the next written declaration of a function outside of
+// another one.  A friend declaration doesn't make the name visible.
+SgStatement *findDeclarationOutside(SgFunctionDeclaration *other,
+                                    SgFunctionDeclaration *function) {
+  for (SgNode *node : NodeQuery::querySubTree(
+           SageInterface::getGlobalScope(other), V_SgFunctionDeclaration)) {
+    auto *declaration = isSgFunctionDeclaration(node);
+    if (declaration == function ||
+        declaration->get_firstNondefiningDeclaration() != function ||
+        declaration->get_declarationModifier().isFriend() ||
+        SageInterface::isAncestor(other, declaration) ||
+        SageInterface::getEnclosingNode<SgAuxiliaryDeclarationList>(
+            declaration) != nullptr)
+      continue;
+    SgStatement *statement = declaration;
+    while (isSgScopeStatement(statement->get_parent()) == nullptr)
+      statement = isSgStatement(statement->get_parent());
+    return statement;
+  }
+  return nullptr;
+}
+
+// Does the file or a namespace declare a function outside of other functions?
+bool isDeclaredOutside(SgFunctionDeclaration *function) {
+  const auto declarations = NodeQuery::querySubTree(
+      SageInterface::getGlobalScope(function), V_SgFunctionDeclaration);
+  return std::any_of(
+      declarations.begin(), declarations.end(), [function](SgNode *node) {
+        SgNode *owner = node->get_parent();
+        if (isSgDeclarationGroupStatement(owner) != nullptr)
+          owner = owner->get_parent();
+        return isSgFunctionDeclaration(node)
+                       ->get_firstNondefiningDeclaration() == function &&
+               (isSgGlobal(owner) != nullptr ||
+                isSgNamespaceDefinitionStatement(owner) != nullptr);
+      });
+}
+
+// They only count in the block that has the declaration, and can name what it
+// declares.
+void removeDefaultArguments(SgFunctionDeclaration *function) {
+  for (SgInitializedName *parameter : function->get_parameterList()->get_args())
+    if (SgInitializer *value = parameter->get_initializer()) {
+      parameter->set_initializer(nullptr);
+      SageInterface::deleteAST(value);
+    }
+}
+
+// Blocks of a function that the file no longer writes can declare variables and
+// functions of the file.  Later declarations refer to these.  The AST can keep
+// the function: then only functions that nothing else declares have to move.
+void keepDeclarationsOfFile(SgFunctionDeclaration *function, bool is_removed) {
+  std::vector<SgDeclarationStatement *> declarations;
+  // The file doesn't know the typedefs of the function.
+  SgTreeCopy types;
+  for (SgNode *node :
+       NodeQuery::querySubTree(function, V_SgDeclarationStatement)) {
+    auto *declaration = isSgDeclarationStatement(node);
+    if (auto *alias = isSgTypedefDeclaration(declaration))
+      Outliner::bindType(
+          alias->get_type(),
+          SageInterface::materializeTypeWithCopyMap(
+              SageBuilder::typeWithoutPrototype(alias->get_base_type()), types,
+              false),
+          types);
+    if (getLocalExternScope(declaration) == nullptr)
+      continue;
+    auto *called = isSgFunctionDeclaration(declaration);
+    if (called == nullptr
+            ? is_removed && isSgVariableDeclaration(declaration) != nullptr
+            : called->get_firstNondefiningDeclaration() == called &&
+                  (is_removed || !isDeclaredOutside(called)))
+      declarations.push_back(declaration);
+  }
+  for (SgDeclarationStatement *declaration : declarations) {
+    SgScopeStatement *scope = getLocalExternScope(declaration);
+    if (isSgDeclarationGroupStatement(declaration->get_parent()) != nullptr)
+      ASTtools::separateDeclaration(declaration);
+    auto *called = isSgFunctionDeclaration(declaration);
+    // Every call is in the scope of a written declaration.  In front of that,
+    // this one doesn't change which function of this name other calls mean:
+    //   int get(int);  int kept() { int n = get(1.5);  int get(double);
+    SgStatement *next =
+        called != nullptr ? findDeclarationOutside(function, called) : nullptr;
+    // extern int (*get)(int n);  The type belongs to the block, and other
+    // types are copies of it.
+    SageInterface::movePrototypeScopes(
+        isSgScopeStatement(declaration->get_parent()),
+        next != nullptr ? isSgScopeStatement(next->get_parent()) : scope);
+    SageInterface::detachStatement(declaration);
+    if (called != nullptr) {
+      removeDefaultArguments(called);
+      // It can name local variables and typedefs.
+      Outliner::forgetWrittenSignature(called);
+    }
+    if (!types.get_copiedNodeMap().empty())
+      Outliner::projectTypes(declaration, types);
+    if (next != nullptr) {
+      // int get(int);  in a block also names a static function.
+      if (auto *other = isSgFunctionDeclaration(next);
+          other != nullptr && isStatic(other))
+        declaration->get_declarationModifier()
+            .get_storageModifier()
+            .setStatic();
+      SageInterface::insertStatement(next, declaration, true);
+    } else
+      SageBuilder::attachAuxiliaryDeclaration(scope, declaration);
+  }
+}
+
 } // namespace
 
 void Outliner::forgetWrittenSignature(SgFunctionDeclaration *function) {
@@ -325,20 +435,19 @@ void Outliner::forgetWrittenSignature(SgFunctionDeclaration *function) {
   }
   function->set_type_syntax(NULL);
   function->set_type_syntax_is_available(false);
+  function->set_source_declarator_uses_wrapped_function_type(false);
   function->set_parameterList_syntax(NULL);
   syntax_type->set_argument_list(NULL);
   syntax_type->set_parent(NULL);
   arguments->set_parent(NULL);
   if (syntax_parameters != NULL)
     syntax_parameters->set_parent(NULL);
+  // The type can have the condition of a noexcept.
+  std::vector<SgNode *> syntax = {arguments, syntax_type};
+  if (syntax_parameters != NULL)
+    syntax.push_back(syntax_parameters);
   SageInterface::deleteAST(
-      arguments, SageInterface::DeleteAstMode::kSkipExternalReferences);
-  delete syntax_type;
-  if (syntax_parameters != NULL) {
-    SageInterface::deleteAST(
-        syntax_parameters,
-        SageInterface::DeleteAstMode::kSkipExternalReferences);
-  }
+      syntax, SageInterface::DeleteAstMode::kSkipExternalReferences);
   if (function->get_type_syntax() != NULL ||
       function->get_type_syntax_is_available() ||
       function->get_parameterList_syntax() != NULL) {
@@ -551,6 +660,7 @@ Outliner::copySourceFile(SgSourceFile *source, const std::string &file_name,
       } else {
         forgetCaptures(functionDeclaration);
         forgetGeneratedAttributes(functionDeclaration);
+        keepDeclarationsOfFile(functionDeclaration, false);
         SgDeclarationStatement *source_replacement =
             replaceFunctionDefinitionWithDeclaration(functionDeclaration);
         if (source_replacement->get_parent() == NULL ||
@@ -602,6 +712,7 @@ void Outliner::removeOutlinedFunctions(
   for (SgFunctionDeclaration *function : functions) {
     affected.merge(declarationsUsedIn(function));
     affected.insert(function->get_firstNondefiningDeclaration());
+    keepDeclarationsOfFile(function, true);
     SageInterface::detachStatement(function);
   }
   std::map<SgDeclarationStatement *, std::vector<SgDeclarationStatement *>>

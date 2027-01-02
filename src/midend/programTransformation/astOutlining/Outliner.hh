@@ -88,6 +88,9 @@ void takeIncludedCode(const std::vector<SgStatement *> &regions);
 //! initializer, in regions to be outlined and what can move with them.
 void useConstantValues(const std::vector<SgStatement *> &regions);
 
+//! Let a type stand for another one in a copy map.
+void bindType(SgType *type, SgType *result, SgCopyHelp &bindings);
+
 //! Replace the types that the nodes of a tree use according to a copy map.
 void projectTypes(SgNode *root, SgCopyHelp &bindings);
 

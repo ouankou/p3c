@@ -98,6 +98,68 @@ static int named(int n) {
   return sum;
 }
 
+// Default arguments only count in their block. Only blocks declare this
+// function, because its definition has another name.
+static int other_block(int n);
+static int default_arguments(int n) {
+  typedef int Number;
+  int local = n;
+  int sum = 0;
+  int twice_as_much(Number = sizeof(local));
+#pragma rose_outline
+  {
+    sum = twice_as_much(n) + twice_as_much() + other_block(n);
+  }
+  return sum;
+}
+static int other_block(int n) {
+  int twice_as_much(int = 5);
+  return twice_as_much(n) + twice_as_much();
+}
+
+// A declaration in one function doesn't change the meaning of calls in others
+int overloaded(int n);
+static int first_overload(int n) {
+  int sum = 0;
+#pragma rose_outline
+  {
+    int overloaded(double n) __attribute__((const));
+    sum = overloaded(n + 0.5);
+  }
+  return sum;
+}
+static int other_overload(int n) {
+  int sum = overloaded(n + 0.5);
+  {
+    int overloaded(double n);
+    sum += overloaded(n + 0.5) * 100;
+  }
+  return sum + overloaded(n + 0.5) * 10000;
+}
+int overloaded(int n) { return n; }
+int overloaded(double n) { return (int)(n * 4); }
+
+// A friend declaration isn't a member, and doesn't make the name visible.
+int befriended(double n) { return (int)(n * 4); }
+static int first_friend(int n) {
+#pragma rose_outline
+  {
+    int befriended(int n);
+    n = befriended(n);
+  }
+  return n;
+}
+class Secret {
+  friend int befriended(int n);
+  static int value;
+};
+int Secret::value = 9;
+static int other_friend(int n) { return befriended(n); }
+int befriended(int n) { return n + Secret::value; }
+
+int defined(int n) __asm__("_Z13twice_as_muchi");
+int defined(int n) { return 2 * n; }
+
 int last = 2;
 Item object(7);
 extern const int limit;
@@ -120,5 +182,11 @@ int main() {
     return 4;
   if (named(4) != 10 + 2 + 5)
     return 5;
-  return whole(4) == 4 + 8 + 3 + 2 ? 0 : 6;
+  if (default_arguments(4) != 8 + 2 * (int)sizeof(int) + 8 + 10)
+    return 6;
+  if (first_overload(3) != 14 || other_overload(3) != 31403)
+    return 7;
+  if (first_friend(1) != 10 || other_friend(1) != 4 || befriended(1) != 10)
+    return 8;
+  return whole(4) == 4 + 8 + 3 + 2 ? 0 : 9;
 }
