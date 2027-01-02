@@ -439,6 +439,9 @@ bool applyDirectDeclRefSourceSurface(const clang::Expr *source_expression,
   ASSERT_not_null(source_reference);
   ASSERT_not_null(compiler_instance);
   ASSERT_not_null(semantic_expression);
+  if (source_reference->hasExplicitTemplateArgs() &&
+      isSgNonrealRefExp(semantic_expression) == nullptr)
+    return false;
 
   clang::NestedNameSpecifierLoc qualifier_loc =
       source_reference->getQualifierLoc();
@@ -7395,6 +7398,12 @@ SgExpression *writtenConstantOwner(SgExpression *constant,
   return constant;
 }
 
+// Whether an expression is a reference that can't have template arguments
+bool isPlainReference(const SgExpression *expression) {
+  return isSgVarRefExp(expression) != nullptr ||
+         isSgFunctionRefExp(expression) != nullptr;
+}
+
 // The type of a part of an object
 clang::QualType
 constantSubobjectType(const clang::ASTContext &context, clang::QualType object,
@@ -8541,6 +8550,11 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
                                              p_compiler_instance,
                                              semantic_source_owner)) {
           source_expression = isSgExpression(Traverse(clang_expr));
+          if (isPlainReference(semantic_source_owner)) {
+            sg_expr = replaceByWrittenName(sg_expr, semantic_source_owner,
+                                           source_expression);
+            source_expression = nullptr;
+          }
         }
         if (source_expression != nullptr) {
           if (semantic_source_owner == nullptr ||
@@ -8802,6 +8816,10 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
       return semantic_argument;
     auto *source =
         isSgExpression(Traverse(const_cast<clang::Expr *>(expression)));
+    if (writtenReference(expression) != nullptr && isPlainReference(surface)) {
+      replaceByWrittenName(semantic_expression, surface, source);
+      return semantic_argument;
+    }
     return attach_source_expression_to_semantic_argument(source, producer,
                                                          semantic_argument);
   };
@@ -9271,8 +9289,51 @@ SgTemplateArgumentPtrList ClangToSageTranslator::buildTemplateArguments(
   return arg_list;
 }
 
+// Puts the name that is written with template arguments, which refers to the
+// same variable or function, into the place of the reference.  Returns the
+// changed constant.
+SgExpression *ClangToSageTranslator::replaceByWrittenName(
+    SgExpression *constant, SgExpression *reference, SgExpression *written) {
+  ROSE_ASSERT(isPlainReference(reference));
+  ASSERT_not_null(written);
+  SgNode *parent = reference->get_parent();
+  if (auto *conversion = isSgCastExp(parent))
+    conversion->set_operand(written);
+  else if (auto *argument = isSgTemplateArgument(parent))
+    argument->set_expression(written);
+  else
+    ROSE_ASSERT(constant == reference);
+  written->set_parent(parent);
+  // Nothing else has the reference yet.
+  ROSE_ASSERT(p_synthesized_source_nodes.erase(reference) == 1);
+  delete reference;
+  return constant == reference ? written : constant;
+}
+
+// Without the type of its parameter, the name of a function template is an
+// overloaded name for Clang, also with all its arguments.  This is the
+// reference to the function that the parameter takes.
+static clang::Expr *resolveFunctionName(clang::Expr *name,
+                                        clang::FunctionDecl *function,
+                                        clang::Sema &sema) {
+  const clang::NamedDecl *declared = function;
+  if (clang::FunctionTemplateDecl *primary = function->getPrimaryTemplate())
+    declared = primary;
+  const auto candidates = clang::OverloadExpr::find(name).Expression->decls();
+  const auto found = std::find_if(
+      candidates.begin(), candidates.end(), [declared](clang::NamedDecl *next) {
+        return next->getUnderlyingDecl()->getCanonicalDecl() ==
+               declared->getCanonicalDecl();
+      });
+  ROSE_ASSERT(found != candidates.end());
+  const clang::ExprResult reference =
+      sema.FixOverloadedFunctionReference(name, found.getPair(), function);
+  ROSE_ASSERT(reference.isUsable());
+  return reference.get();
+}
+
 void ClangToSageTranslator::setConvertedArguments(
-    const clang::TemplateArgumentListInfo &written,
+    clang::TemplateArgumentListInfo &written,
     const clang::TemplateArgumentList &converted) {
   auto append = [](auto &&self, std::vector<clang::TemplateArgument> &list,
                    const clang::TemplateArgument &argument) -> void {
@@ -9283,16 +9344,31 @@ void ClangToSageTranslator::setConvertedArguments(
     for (const clang::TemplateArgument &element : argument.pack_elements())
       self(self, list, element);
   };
-  std::vector<clang::TemplateArgument> expressions, values;
-  for (const clang::TemplateArgumentLoc &argument : written.arguments())
-    append(append, expressions, argument.getArgument());
+  std::vector<clang::TemplateArgument> values;
   for (const clang::TemplateArgument &argument : converted.asArray())
     append(append, values, argument);
-  ROSE_ASSERT(expressions.size() <= values.size());
-  for (size_t index = 0; index < expressions.size(); ++index)
-    if (expressions[index].getKind() == clang::TemplateArgument::Expression)
-      p_converted_reference_arguments[expressions[index].getAsExpr()] =
-          values[index];
+  auto value = values.begin();
+  for (unsigned index = 0; index < written.size(); ++index) {
+    std::vector<clang::TemplateArgument> arguments;
+    append(append, arguments, written[index].getArgument());
+    for (const clang::TemplateArgument &argument : arguments) {
+      ROSE_ASSERT(value != values.end());
+      const clang::TemplateArgument &converted_argument = *value++;
+      if (argument.getKind() != clang::TemplateArgument::Expression)
+        continue;
+      clang::Expr *expression = argument.getAsExpr();
+      if (expression->hasPlaceholderType(clang::BuiltinType::Overload)) {
+        expression = resolveFunctionName(
+            expression,
+            llvm::cast<clang::FunctionDecl>(converted_argument.getAsDecl()),
+            p_compiler_instance->getSema());
+        written[index] = clang::TemplateArgumentLoc(
+            clang::TemplateArgument(expression, /*IsCanonical=*/false),
+            expression);
+      }
+      p_converted_reference_arguments[expression] = converted_argument;
+    }
+  }
 }
 
 SgTemplateArgumentPtrList ClangToSageTranslator::buildTemplateArguments(
