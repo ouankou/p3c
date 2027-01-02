@@ -577,6 +577,14 @@ ROSE_DLL_API bool isExtern(SgDeclarationStatement *stmt);
 ROSE_DLL_API SgScopeStatement *
 getLocalExternScope(SgDeclarationStatement *declaration);
 
+//! Does `extern "C"` apply to what is declared at a node?  In front of a
+//! function definition it also applies to its blocks:
+//!   extern "C" int get(int n) { int next(int); return next(n); }
+ROSE_DLL_API bool isInExternC(SgNode *node);
+
+//! Writes `extern "C"` in front of a declaration.
+ROSE_DLL_API void setExternC(SgDeclarationStatement *declaration);
+
 //! Set a declaration as extern
 ROSE_DLL_API void setExtern(SgDeclarationStatement *stmt);
 

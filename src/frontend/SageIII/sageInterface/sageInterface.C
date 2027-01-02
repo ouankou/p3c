@@ -22353,8 +22353,22 @@ SageInterface::getLocalExternScope(SgDeclarationStatement *declaration) {
              : nullptr;
 }
 
+bool SageInterface::isInExternC(SgNode *node) {
+  for (; node != nullptr; node = node->get_parent())
+    if (auto *declaration = isSgDeclarationStatement(node);
+        declaration != nullptr && !declaration->get_linkage().empty())
+      return declaration->get_linkage() == "C";
+  return false;
+}
+
+void SageInterface::setExternC(SgDeclarationStatement *declaration) {
+  setExtern(declaration);
+  declaration->set_linkage("C");
+}
+
 //! Set a declaration as extern
 void SageInterface::setExtern(SgDeclarationStatement *stmt) {
+
   ROSE_ASSERT(stmt);
   stmt->get_declarationModifier().get_storageModifier().setExtern();
   stmt->set_isModified(true);
