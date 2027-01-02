@@ -14,6 +14,7 @@
 #include "rose_config.h"
 
 #include "fixupCopy.h"
+#include "omp_lowering.h"
 #include "sageBuilder.h"
 
 #include <algorithm>
@@ -4827,7 +4828,7 @@ SgFunctionDeclaration *Outliner::generateFunction(
 
   // Inherit enclosing function's inline property: avoid linking error when
   // linking multiple .lib files with the outlined functions
-  if (enclosing_func->get_functionModifier().isInline()) {
+  if (OmpSupport::isInlineFunction(enclosing_func)) {
     func->get_functionModifier().setInline();
   }
 

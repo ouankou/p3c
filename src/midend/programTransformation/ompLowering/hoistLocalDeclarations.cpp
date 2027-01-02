@@ -895,7 +895,7 @@ void OmpSupport::hoistLocalDeclarations(SgSourceFile *file) {
         // that isn't constant runs when the thread reaches the declaration.
         auto *variable = isSgVariableDeclaration(declaration);
         const SgInitializedNamePtrList &variables = variable->get_variables();
-        if ((function->get_functionModifier().isInline() &&
+        if ((OmpSupport::isInlineFunction(function) &&
              !belongsToFile(function) && !isExtern(variable)) ||
             std::any_of(variables.begin(), variables.end(),
                         [](const SgInitializedName *variable) {
