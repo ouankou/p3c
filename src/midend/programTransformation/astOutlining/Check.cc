@@ -29,6 +29,7 @@ static bool checkType(const SgStatement *s) {
     case V_SgForStatement:
     case V_SgGotoStatement:
     case V_SgIfStmt:
+    case V_SgRangeBasedForStatement:
     case V_SgReturnStmt:
     case V_SgSwitchStatement:
     case V_SgTryStmt:
