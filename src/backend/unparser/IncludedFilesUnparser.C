@@ -465,6 +465,18 @@ bool isExactlyImplicitControlFlowStructuralNode(SgStatement *statement) {
   return true;
 }
 
+// The closest node around this one that stands in a file
+const SgLocatedNode *nodeWithFileAround(const SgLocatedNode *node) {
+  for (const SgNode *current = node->get_parent(); current != nullptr;
+       current = current->get_parent()) {
+    const SgLocatedNode *located = isSgLocatedNode(current);
+    if (located != nullptr &&
+        located->get_file_info()->get_physical_file_id() >= 0)
+      return located;
+  }
+  return nullptr;
+}
+
 bool isTypedNonSurfaceStatement(SgStatement *statement) {
   // An SgVariableDefinition holds the state of a declarator.
   if (isSgVariableDefinition(statement) != nullptr ||
@@ -2885,6 +2897,17 @@ void IncludedFilesUnparser::visit(SgNode *node) {
           addToUnparseScopesMap(recordFileName, locatedNode, recordOccurrence,
                                 true);
         }
+      }
+    }
+    // What has no text of its own, such as the iterators of a range-based loop,
+    // belongs to the written node around it: its file is the one that changes.
+    if (isModified && !isStatement && !hasPreprocessing &&
+        locatedNode != nullptr &&
+        SageInterface::hasSemanticOnlyFrontendSourcePosition(locatedNode)) {
+      if (const SgLocatedNode *written = nodeWithFileAround(locatedNode)) {
+        filesWithMarkedTransformations.insert(
+            written->get_file_info()->get_physical_filename());
+        return;
       }
     }
     const bool requiresPhysicalPlanning =

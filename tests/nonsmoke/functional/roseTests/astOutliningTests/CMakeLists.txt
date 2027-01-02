@@ -1329,6 +1329,30 @@ foreach(_tokens IN ITEMS "" -rose:unparse_tokens)
     -rose:outline:new_file ${_tokens}
     -rose:unparseHeaderFiles -rose:unparseHeaderFilesRootFolder ./headers)
 endforeach()
+# Statements that the source doesn't write, in files that p3c writes again
+foreach(_mode IN ITEMS default enable_classic temp_variable parameter_wrapper
+    structure_wrapper new_file)
+  set(_name rex_outliner_unwritten_statements_${_mode})
+  set(_flags -std=c++17 -rose:unparseHeaderFiles
+      -rose:unparseHeaderFilesRootFolder ./headers)
+  if(NOT _mode STREQUAL "default")
+    list(APPEND _flags -rose:outline:${_mode})
+  endif()
+  list(JOIN _flags " " _flags)
+  add_test(
+    NAME ${_name}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    COMMAND ${_rth}
+      TITLE="outline rex_outliner_unwritten_statements.cpp [${_name}.passed]"
+      USE_SUBDIR=yes
+      CMD="$<TARGET_FILE:outline> ${_flags} ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_unwritten_statements.cpp -o rex_unwritten && ./rex_unwritten"
+      ${_exit_status}
+      ${_name}.passed
+  )
+  set_tests_properties(${_name} PROPERTIES LABELS "rex;OUTLINER;AST")
+endforeach()
+unset(_name)
+unset(_flags)
 # What a separate file or its source can't have
 set(_header_class_source rex_outliner_header_code.cpp)
 set(_header_class_flags -rose:outline:temp_variable)
