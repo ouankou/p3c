@@ -193,8 +193,9 @@ std::vector<SgExpression *> ASTtools::expressionsOf(SgType *type) {
 namespace {
 class NameSearch {
 public:
-  explicit NameSearch(const ASTtools::DeclarationTest &matches)
-      : matches(matches) {}
+  explicit NameSearch(const ASTtools::DeclarationTest &matches,
+                      bool with_dependent_names = false)
+      : matches(matches), with_dependent_names(with_dependent_names) {}
 
   bool isInType(SgType *type) {
     if (!visited.insert(type).second)
@@ -205,6 +206,23 @@ public:
     if (auto *instance = isSgTemplateInstantiationDecl(declaration))
       if (matches(instance->get_templateDeclaration()))
         return true;
+    if (auto *parameter = isSgTemplateType(type);
+        with_dependent_names && parameter != nullptr &&
+        parameter->get_template_parameter() != nullptr)
+      if (auto *owner = isSgDeclarationStatement(
+              parameter->get_template_parameter()->get_parent()))
+        if (matches(owner))
+          return true;
+    // `std::function<int(int)>` is written in this scope.
+    if (auto *function = isSgFunctionType(type);
+        with_dependent_names && function != nullptr)
+      if (SgScopeStatement *scope =
+              function->get_argument_list()->get_source_parameter_scope())
+        if (auto *owner =
+                SageInterface::getEnclosingNode<SgDeclarationStatement>(
+                    scope->get_scope()))
+          if (matches(owner))
+            return true;
     for (SgTemplateArgument *argument : ASTtools::templateArgumentsOf(type))
       if (argument->get_type() != nullptr && isInType(argument->get_type()))
         return true;
@@ -214,6 +232,15 @@ public:
     const auto parts = type->getInternalTypes();
     return std::any_of(parts.begin(), parts.end(),
                        [this](SgType *part) { return isInType(part); });
+  }
+
+  bool isInArgument(const SgTemplateArgument *argument) {
+    for (SgType *type :
+         {argument->get_type(), argument->get_sourceSpelledType()})
+      if (type != nullptr && isInType(type))
+        return true;
+    return argument->get_expression() != nullptr &&
+           isInExpression(argument->get_expression());
   }
 
 private:
@@ -229,6 +256,9 @@ private:
         declaration = function->get_symbol()->get_declaration();
       else if (auto *function = isSgMemberFunctionRefExp(node))
         declaration = function->get_symbol()->get_declaration();
+      else if (auto *name = isSgNonrealRefExp(node);
+               name != nullptr && with_dependent_names)
+        declaration = name->get_symbol()->get_declaration();
       if (declaration != nullptr && matches(declaration))
         return true;
       for (const auto &member : node->returnDataMemberPointers())
@@ -240,12 +270,36 @@ private:
   }
 
   const ASTtools::DeclarationTest &matches;
+  const bool with_dependent_names;
   std::set<SgType *> visited;
 };
 } // namespace
 
 bool ASTtools::namesDeclaration(SgType *type, const DeclarationTest &matches) {
   return NameSearch(matches).isInType(type);
+}
+
+bool ASTtools::dependsOnDeclaration(const SgTemplateArgument *argument,
+                                    const DeclarationTest &matches) {
+  return NameSearch(matches, true).isInArgument(argument);
+}
+
+const SgTemplateArgumentPtrList &
+ASTtools::allTemplateArguments(const SgDeclarationStatement *instance) {
+  static const SgTemplateArgumentPtrList none;
+  if (auto *type = isSgTemplateInstantiationDecl(instance))
+    return type->get_semanticTemplateArguments();
+  if (auto *function = isSgTemplateInstantiationFunctionDecl(instance))
+    return function->get_deducedTemplateArguments();
+  if (auto *member = isSgTemplateInstantiationMemberFunctionDecl(instance))
+    return member->get_deducedTemplateArguments();
+  if (auto *alias = isSgTemplateInstantiationTypedefDeclaration(instance))
+    return alias->get_deducedTemplateArguments();
+  if (auto *variable = isSgTemplateVariableDeclaration(instance))
+    return variable->get_templateSpecializationArguments();
+  if (auto *name = isSgNonrealDecl(instance))
+    return name->get_tpl_args();
+  return none;
 }
 
 SgStatement *ASTtools::statementAtFileScope(SgNode *node) {

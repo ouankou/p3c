@@ -1291,7 +1291,8 @@ foreach(_source IN ITEMS
     rex_outliner_separate_statics.cpp
     rex_outliner_separate_linkage.cpp
     rex_outliner_separate_identity.cpp
-    rex_outliner_separate_templates.cpp)
+    rex_outliner_separate_templates.cpp
+    rex_outliner_separate_instances.cpp)
   set(_compiler ${CMAKE_CXX_COMPILER})
   if(_source MATCHES "\\.c$")
     set(_compiler ${CMAKE_C_COMPILER})
