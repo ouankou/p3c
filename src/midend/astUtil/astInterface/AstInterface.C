@@ -3367,9 +3367,16 @@ bool AstInterface::IsBlock(const AstNodePtr &_exp) {
   return false;
 }
 
+// What a name behind a macro stands for
+static SgExpression *withoutMacros(SgExpression *expression) {
+  while (auto *macro = isSgMacroExpansionExp(expression))
+    expression = macro->get_expanded_expression_checked();
+  return expression;
+}
+
 // Is a data member the function that is called, like in `object.handler(x)`?
 static bool readsDataMember(SgBinaryOp *access) {
-  SgExpression *member = access->get_rhs_operand();
+  SgExpression *member = withoutMacros(access->get_rhs_operand());
   if (isSgDotExp(access) != nullptr || isSgArrowExp(access) != nullptr)
     return isSgVarRefExp(member) != nullptr;
   auto *pointer = isSgPointerMemberType(member->get_type()->stripType(
@@ -3381,11 +3388,14 @@ static bool readsDataMember(SgBinaryOp *access) {
 }
 
 std::optional<SgNode *> AstInterfaceImpl::ObjectOfCall(SgNode *callee) {
-  auto *access = isSgBinaryOp(callee->get_parent());
+  SgNode *written = callee;
+  while (isSgMacroExpansionExp(written->get_parent()) != nullptr)
+    written = written->get_parent();
+  auto *access = isSgBinaryOp(written->get_parent());
   if ((isSgDotExp(access) != nullptr || isSgArrowExp(access) != nullptr ||
        isSgDotStarOp(access) != nullptr ||
        isSgArrowStarOp(access) != nullptr) &&
-      access->get_rhs_operand() == callee && !readsDataMember(access))
+      access->get_rhs_operand() == written && !readsDataMember(access))
     return access->get_lhs_operand();
   if (isSgMemberFunctionRefExp(callee) != nullptr ||
       isSgTemplateMemberFunctionRefExp(callee) != nullptr)
@@ -3439,6 +3449,7 @@ bool AstInterfaceImpl::IsFunctionCall(SgNode *s, SgNode **func,
                 << fs << " has no callee expression" << std::endl;
       ROSE_ABORT();
     }
+    f = withoutMacros(fs->get_function());
     while (SgCastExp *cast = isSgCastExp(f)) {
       cast->validate_semantic_conversion();
       const SgCastExp::semantic_conversion_kind_enum conversion =
@@ -3450,7 +3461,7 @@ bool AstInterfaceImpl::IsFunctionCall(SgNode *s, SgNode **func,
            conversion != SgCastExp::e_semantic_conversion_NoOp)) {
         break;
       }
-      f = cast->get_operand();
+      f = withoutMacros(cast->get_operand());
     }
     SgExpression *callee_expression = isSgExpression(f);
     SgType *callee_type =
@@ -3503,7 +3514,7 @@ bool AstInterfaceImpl::IsFunctionCall(SgNode *s, SgNode **func,
   case V_SgArrowStarOp: {
     auto *access = isSgBinaryOp(f);
     if (!readsDataMember(access))
-      f = access->get_rhs_operand();
+      f = withoutMacros(access->get_rhs_operand());
   } break;
   default:
     break;

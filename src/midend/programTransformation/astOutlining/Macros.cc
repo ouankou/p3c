@@ -100,6 +100,62 @@ void expandMacros(SgNode *root, std::set<SgNode *> &variables) {
       expandMacros(variable, variables);
 }
 
+bool isMemberScope(const SgNode *scope) {
+  return isSgClassDefinition(scope) != nullptr ||
+         isSgNamespaceDefinitionStatement(scope) != nullptr;
+}
+
+// Whether code outside of a class or namespace writes its name in front of a
+// name that the expression has
+bool namesMember(SgExpression *expression) {
+  const auto isMember = [](SgDeclarationStatement *declaration) {
+    return isMemberScope(declaration->get_scope());
+  };
+  for (SgNode *node : ASTtools::writtenNodes(expression)) {
+    SgNode *use = node;
+    while (isSgMacroExpansionExp(use->get_parent()) != nullptr)
+      use = use->get_parent();
+    auto *access = isSgBinaryOp(use->get_parent());
+    const bool has_object =
+        (isSgDotExp(access) != nullptr || isSgArrowExp(access) != nullptr) &&
+        access->get_rhs_operand() == use;
+    auto *enumerator = isSgEnumVal(node);
+    if (enumerator != nullptr && isMember(enumerator->get_declaration()))
+      return true;
+    for (const auto &member : node->returnDataMemberPointers()) {
+      auto *symbol = isSgSymbol(member.first);
+      if (symbol != nullptr && !has_object &&
+          isMemberScope(symbol->get_scope()))
+        return true;
+      auto *type = isSgType(member.first);
+      if (type != nullptr && ASTtools::namesDeclaration(type, isMember))
+        return true;
+    }
+  }
+  return false;
+}
+
+// The text of a macro can't say which class or namespace its names belong to.
+void expandMacrosWithMembers(SgStatement *region) {
+  bool is_in_member = false;
+  for (SgNode *node = region; node != nullptr && !is_in_member;
+       node = node->get_parent()) {
+    auto *function = isSgFunctionDeclaration(node);
+    is_in_member =
+        isMemberScope(function != nullptr ? function->get_scope() : node);
+  }
+  if (!is_in_member)
+    return;
+  std::vector<SgMacroExpansionExp *> macros;
+  for (SgNode *node : ASTtools::writtenNodes(region)) {
+    auto *macro = isSgMacroExpansionExp(node);
+    if (macro != nullptr && namesMember(macro))
+      macros.push_back(macro);
+  }
+  for (SgMacroExpansionExp *macro : macros)
+    SageInterface::expandMacro(macro);
+}
+
 // The code behind the region can use macros of the region.
 void moveChanges(SgStatement *region) {
   const PreprocessorChanges found(region);
@@ -153,6 +209,8 @@ void Outliner::separateMacros(const std::vector<SgStatement *> &regions) {
   std::set<SgNode *> variables;
   for (SgFunctionDefinition *function : ASTtools::outermostFunctions(regions))
     expandMacros(function, variables);
-  for (SgStatement *region : regions)
+  for (SgStatement *region : regions) {
+    expandMacrosWithMembers(region);
     moveChanges(region);
+  }
 }

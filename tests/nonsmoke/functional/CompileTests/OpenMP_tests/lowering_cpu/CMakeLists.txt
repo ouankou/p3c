@@ -327,6 +327,7 @@ add_omp_lowering_cpu_compare_test(rex_omp_lowering_auto_parameters.cpp exact
 set(OMP_LOWERING_CPU_SILENT_CASES
     rex_omp_lowering_c_linkage.cpp
     rex_omp_lowering_variable_macros.c
+    rex_omp_lowering_member_macros.cpp
     rex_omp_lowering_mappers.c
     # Clang leaves out metadirectives with conditions that it can't evaluate.
     rex_omp_lowering_metadirectives.c
