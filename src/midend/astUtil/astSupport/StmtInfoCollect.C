@@ -254,6 +254,16 @@ void StmtInfoCollect::operator()(AstInterface &fa, const AstNodePtr &h) {
   curstmt = curstmttmp;
 }
 
+void StmtInfoCollect::FindCurrentStatement(AstInterface &fa,
+                                           const AstNodePtr &s) {
+  if (curstmt != 0)
+    return;
+  AstInterface::AstNodePtr statement = s;
+  while (statement != 0 && !fa.IsStatement(statement))
+    statement = fa.GetParent(statement);
+  curstmt = AstNodePtrImpl(statement).get_ptr();
+}
+
 bool StmtInfoCollect ::ProcessTree(AstInterface &fa,
                                    const AstInterface::AstNodePtr &s,
                                    AstInterface::TraversalVisitType t) {
@@ -289,16 +299,7 @@ bool StmtInfoCollect ::ProcessTree(AstInterface &fa,
       DebugLocalInfoCollect([&s]() {
         return "previsiting cur node " + AstInterface::AstToString(s);
       });
-      if (curstmt == 0) {
-        AstInterface::AstNodePtr s1 = fa.GetParent(s);
-        for (; s1 != 0 && !fa.IsStatement(s1); s1 = fa.GetParent(s1))
-          ;
-        if (s1 != 0) {
-          curstmt = AstNodePtrImpl(s1).get_ptr();
-        } else {
-          DebugLocalInfoCollect([]() { return "curstmt = 0"; });
-        }
-      }
+      FindCurrentStatement(fa, s);
     }
 
     AstInterface::AstNodeList alias_vars;
@@ -453,6 +454,8 @@ bool StmtInfoCollect ::ProcessTree(AstInterface &fa,
       return "postvisiting cur node " + AstInterface::AstToString(s);
     });
     if (modstack.size() && modstack.back().root == s) {
+      // The last operand can contain statements: `x = ({ f(); y; })`.
+      FindCurrentStatement(fa, s);
       const ModMap &modmap = modstack.back().modmap;
       for (typename ModMap::const_iterator p = modmap.begin();
            p != modmap.end(); ++p) {
@@ -580,9 +583,7 @@ void StmtSideEffectCollect::AppendAliasDecl(AstInterface & /* fa */,
     return "appending alias decl " + AstInterface::AstToString(variable) +
            " = " + AstInterface::AstToString(var_init);
   });
-  AstNodeType vartype;
-  if (curstmt == 0)
-    return;
+  ROSE_ASSERT(curstmt != 0);
   if (alias_collect != 0) {
     (*alias_collect)(variable, var_init);
   }
@@ -595,9 +596,7 @@ void StmtSideEffectCollect::AppendVariableDecl(AstInterface & /* fa */,
     return "appending var decl " + AstInterface::AstToString(variable) + " = " +
            AstInterface::AstToString(var_init);
   });
-  AstNodeType vartype;
-  if (curstmt == 0)
-    return;
+  ROSE_ASSERT(curstmt != 0);
   if (varcollect != 0) {
     (*varcollect)(variable, var_init);
   } else if (modcollect != 0) {
@@ -611,8 +610,7 @@ void StmtSideEffectCollect::AppendModLoc(AstInterface &, const AstNodePtr &mod,
     return "appending modifying " + AstInterface::AstToString(mod) + " = " +
            AstInterface::AstToString(rhs);
   });
-  if (curstmt == 0)
-    return;
+  ROSE_ASSERT(curstmt != 0);
   if (killcollect != 0 && rhs != 0)
     (*killcollect)(mod, rhs);
   if (modcollect != 0)

@@ -1120,25 +1120,27 @@ function(add_rex_outliner_separate_file_test name tool sources compiler)
   set_tests_properties(${_name} PROPERTIES LABELS "rex;OUTLINER;AST")
 endfunction()
 
-# Conditionals of the preprocessor in regions
-foreach(_mode IN ITEMS default enable_classic temp_variable parameter_wrapper
-    structure_wrapper new_file)
-  set(_name rex_outliner_conditionals_${_mode})
-  set(_flags "")
-  if(NOT _mode STREQUAL "default")
-    set(_flags "-rose:outline:${_mode}")
-  endif()
-  add_test(
-    NAME ${_name}
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-    COMMAND ${_rth}
-      TITLE="outline rex_outliner_conditionals.c [${_name}.passed]"
-      USE_SUBDIR=yes
-      CMD="$<TARGET_FILE:outline> ${_flags} ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_conditionals.c -o rex_conditionals && ./rex_conditionals"
-      ${_exit_status}
-      ${_name}.passed
-  )
-  set_tests_properties(${_name} PROPERTIES LABELS "rex;OUTLINER;AST")
+# Conditionals of the preprocessor in regions, and statements in expressions
+foreach(_program IN ITEMS conditionals statement_expressions)
+  foreach(_mode IN ITEMS default enable_classic temp_variable parameter_wrapper
+      structure_wrapper new_file)
+    set(_name rex_outliner_${_program}_${_mode})
+    set(_flags "")
+    if(NOT _mode STREQUAL "default")
+      set(_flags "-rose:outline:${_mode}")
+    endif()
+    add_test(
+      NAME ${_name}
+      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+      COMMAND ${_rth}
+        TITLE="outline rex_outliner_${_program}.c [${_name}.passed]"
+        USE_SUBDIR=yes
+        CMD="$<TARGET_FILE:outline> ${_flags} ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_${_program}.c -o rex_${_program} && ./rex_${_program}"
+        ${_exit_status}
+        ${_name}.passed
+    )
+    set_tests_properties(${_name} PROPERTIES LABELS "rex;OUTLINER;AST")
+  endforeach()
 endforeach()
 unset(_name)
 unset(_flags)

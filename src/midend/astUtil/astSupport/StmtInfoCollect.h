@@ -36,6 +36,8 @@ protected:
   std::list<ModStackEntry> modstack;
   AstNodePtr curstmt;
 
+  void FindCurrentStatement(AstInterface &fa, const AstNodePtr &s);
+
 protected:
   using ProcessAstTreeBase<AstInterface::AstNodePtr>::Skip;
   virtual void AppendVariableDecl(AstInterface &fa, const AstNodePtr &variable,
