@@ -87,6 +87,7 @@ set(CXX_TESTCODES
   rex_frontend_noexcept_calls.cpp
   rex_frontend_noexcept_operators.cpp
   rex_frontend_local_types_in_headers.cpp
+  rex_frontend_array_without_bound.cpp
   rex_frontend_open_arrays.cpp
   rex_frontend_pragma_attributes.cpp
   rex_frontend_friend_after_definition.cpp
@@ -9650,6 +9651,7 @@ foreach(_source
   rex_frontend_noexcept_calls
   rex_frontend_noexcept_operators
   rex_frontend_object_members
+  rex_frontend_array_without_bound
   rex_frontend_open_arrays
   rex_frontend_overloaded_names
   rex_frontend_parameter_keywords
