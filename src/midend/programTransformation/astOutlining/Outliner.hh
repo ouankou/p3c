@@ -659,12 +659,29 @@ templateParametersIn(SgFunctionDeclaration *user,
  */
 SgNonrealDecl *buildDependentName(SgDeclarationStatement *declaration,
                                   SgFunctionDeclaration *user = nullptr);
+//! Returns the qualifier of a dependent name, or else the declaration of the
+//! class or the scope that it is found in.
+SgNode *scopeOwner(const SgNonrealDecl *name);
+
+//! Returns true if a name has template arguments, also if its list is empty,
+//! as in `function<>`.
+bool isTemplateId(const SgNonrealDecl *name);
 /*!
  *  \brief Returns the same name in the namespace of its outermost template, or
  *  null if that is no namespace.
  */
 SgNonrealDecl *buildNameFromNamespace(SgNonrealDecl *name,
                                       SgFunctionDeclaration *user);
+
+//! The same template-id for uses that need the keyword: `object->template f<2>`
+SgNonrealDecl *addTemplateKeyword(SgNonrealDecl *use);
+
+//! Rebuilds a name whose qualifier begins with a class template around a
+//! function.  There, the source can write it without arguments and keywords.
+//! Returns null for other names.
+SgNonrealDecl *buildMemberOfEnclosingClass(SgNonrealDecl *name,
+                                           SgFunctionDeclaration *user);
+
 /*!
  *  \brief Returns true if a dependent name begins with the arguments of an
  *  outermost template, so that it has the same meaning in other functions.

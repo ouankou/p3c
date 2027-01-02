@@ -243,6 +243,7 @@ static SgNonrealDecl *buildName(const SgName &name, SgScopeStatement *scope,
 SgTemplateParameterPtrList
 Outliner::templateParametersIn(SgFunctionDeclaration *user,
                                SgTemplateClassDeclaration *record) {
+  user = ASTtools::outermostFunction(user);
   if (user != nullptr && isSgClassDefinition(user->get_parent()) == nullptr) {
     // The class templates around the function, from the inside to the outside
     std::vector<SgDeclarationStatement *> templates;
@@ -267,16 +268,21 @@ Outliner::templateParametersIn(SgFunctionDeclaration *user,
   return record->get_templateParameters();
 }
 
-static SgNode *scopeOwner(SgNonrealDecl *use) {
+SgNode *Outliner::scopeOwner(const SgNonrealDecl *use) {
   return SageBuilder::getDeclarationScopeOwner(
       isSgDeclarationScope(use->get_scope()));
 }
 
+bool Outliner::isTemplateId(const SgNonrealDecl *use) {
+  return use->get_nonreal_template_role() ==
+         SgNonrealDecl::e_nonreal_template_id;
+}
+
 bool Outliner::isCompleteName(SgNonrealDecl *use) {
-  while (auto *outer = isSgNonrealDecl(scopeOwner(use)))
+  while (auto *outer = isSgNonrealDecl(Outliner::scopeOwner(use)))
     use = outer;
   auto *target = isSgTemplateClassDeclaration(use->get_templateDeclaration());
-  return !use->get_tpl_args().empty() && target != nullptr &&
+  return isTemplateId(use) && target != nullptr &&
          isSgClassDefinition(target->get_scope()) == nullptr;
 }
 
@@ -284,6 +290,8 @@ bool Outliner::isCompleteName(SgNonrealDecl *use) {
 // names in the function?
 static bool isRenamed(SgNonrealDecl *use, SgFunctionDeclaration *user) {
   auto *target = isSgTemplateClassDeclaration(use->get_templateDeclaration());
+  if (target == nullptr)
+    return false;
   const SgTemplateArgumentPtrList &arguments = use->get_tpl_args();
   const SgTemplateParameterPtrList &own = target->get_templateParameters();
   const SgTemplateParameterPtrList parameters =
@@ -313,12 +321,40 @@ static SgScopeStatement *scopeOfTemplate(SgNonrealDecl *use) {
   return target != nullptr ? target->get_scope() : nullptr;
 }
 
+// Does a name have a class or alias template, and not an unresolved one or one
+// of functions or variables?
+static bool namesTypeTemplate(SgNonrealDecl *use) {
+  SgDeclarationStatement *target = use->get_templateDeclaration();
+  return isSgTemplateClassDeclaration(target) ||
+         isSgTemplateTypedefDeclaration(target);
+}
+
+// Name qualification finds the scope of these by their templates.
+static SgDeclarationStatement *targetInScope(SgNonrealDecl *use,
+                                             SgScopeStatement *scope) {
+  return namesTypeTemplate(use) || !Outliner::isTemplateId(use)
+             ? use->get_templateDeclaration()
+             : buildName(use->get_name(), scope, nullptr, nullptr);
+}
+
+// What a use of an alias template means, named outside of the class
+static SgType *aliasedType(SgNonrealDecl *use, SgFunctionDeclaration *user) {
+  SgType *type = use->get_type()->get_aliased_type();
+  auto *named = isSgNamedType(type);
+  SgNonrealDecl *outside =
+      named != nullptr
+          ? Outliner::buildDependentName(named->get_declaration(), user)
+          : nullptr;
+  return outside != nullptr ? outside->get_type() : type;
+}
+
 static SgNonrealDecl *copyCompleteName(SgNonrealDecl *use,
                                        SgFunctionDeclaration *user,
                                        bool add_namespaces = false) {
-  auto *outer = isSgNonrealDecl(scopeOwner(use));
+  auto *outer = isSgNonrealDecl(Outliner::scopeOwner(use));
   if (outer == nullptr && isRenamed(use, user))
     return Outliner::buildDependentName(use->get_templateDeclaration(), user);
+  const bool is_template_id = Outliner::isTemplateId(use);
   SgTemplateArgumentPtrList arguments;
   for (SgTemplateArgument *argument : use->get_tpl_args())
     arguments.push_back(copyArgument(argument));
@@ -327,21 +363,34 @@ static SgNonrealDecl *copyCompleteName(SgNonrealDecl *use,
           ? copyCompleteName(outer, user, add_namespaces)
                 ->get_nonreal_decl_scope()
           : (add_namespaces ? scopeOfTemplate(use) : use->get_scope());
-  SgNonrealDecl *result = buildName(use->get_name(), scope,
-                                    arguments.empty() ? nullptr : &arguments,
-                                    use->get_templateDeclaration());
-  result->set_has_template_keyword(outer != nullptr && !arguments.empty());
+  SgNonrealDecl *result =
+      buildName(use->get_name(), scope, is_template_id ? &arguments : nullptr,
+                outer != nullptr ? targetInScope(use, scope)
+                                 : use->get_templateDeclaration(),
+                aliasedType(use, user));
+  result->set_has_template_keyword(outer != nullptr && is_template_id);
   return result;
 }
 
 SgNonrealDecl *Outliner::buildNameFromNamespace(SgNonrealDecl *use,
                                                 SgFunctionDeclaration *user) {
   SgNonrealDecl *outermost = use;
-  while (auto *outer = isSgNonrealDecl(scopeOwner(outermost)))
+  while (auto *outer = isSgNonrealDecl(Outliner::scopeOwner(outermost)))
     outermost = outer;
   return isSgNamespaceDefinitionStatement(scopeOfTemplate(outermost))
              ? copyCompleteName(use, user, true)
              : nullptr;
+}
+
+SgNonrealDecl *Outliner::addTemplateKeyword(SgNonrealDecl *use) {
+  SgTemplateArgumentPtrList arguments;
+  for (SgTemplateArgument *argument : use->get_tpl_args())
+    arguments.push_back(copyArgument(argument));
+  // Other uses of the name don't need it.
+  SgNonrealDecl *result = buildName(use->get_name(), use->get_scope(),
+                                    &arguments, use->get_templateDeclaration());
+  result->set_has_template_keyword(true);
+  return result;
 }
 
 // Rebuilds a complete name if the function names the template parameters in
@@ -350,7 +399,7 @@ SgNonrealDecl *Outliner::buildNameFromNamespace(SgNonrealDecl *use,
 static SgNonrealDecl *buildCompleteName(SgNonrealDecl *use,
                                         SgFunctionDeclaration *user) {
   SgNonrealDecl *outermost = use;
-  while (auto *outer = isSgNonrealDecl(scopeOwner(outermost)))
+  while (auto *outer = isSgNonrealDecl(Outliner::scopeOwner(outermost)))
     outermost = outer;
   const bool needs_typename =
       use != outermost && (use->get_suppress_typename() ||
@@ -365,6 +414,7 @@ static SgNonrealDecl *buildCompleteName(SgNonrealDecl *use,
 // template without arguments means the class.
 static SgClassDeclaration *findEnclosingClass(SgTemplateClassDeclaration *name,
                                               SgFunctionDeclaration *user) {
+  user = ASTtools::outermostFunction(user);
   // The scope of a friend is the namespace around the class that defines it.
   auto *innermost = isSgClassDefinition(user->get_scope());
   if (innermost == nullptr)
@@ -385,6 +435,19 @@ static SgClassDeclaration *findEnclosingClass(SgTemplateClassDeclaration *name,
   return nullptr;
 }
 
+SgNonrealDecl *
+Outliner::buildMemberOfEnclosingClass(SgNonrealDecl *use,
+                                      SgFunctionDeclaration *user) {
+  SgNonrealDecl *outermost = use;
+  while (auto *outer = isSgNonrealDecl(Outliner::scopeOwner(outermost)))
+    outermost = outer;
+  auto *target =
+      isSgTemplateClassDeclaration(outermost->get_templateDeclaration());
+  return target != nullptr && findEnclosingClass(target, user) != nullptr
+             ? copyCompleteName(use, user, true)
+             : nullptr;
+}
+
 // The same for a name that is dependent already.
 static SgNonrealDecl *buildDependentUse(SgNonrealDecl *use,
                                         SgFunctionDeclaration *user) {
@@ -393,21 +456,23 @@ static SgNonrealDecl *buildDependentUse(SgNonrealDecl *use,
   if (Outliner::isCompleteName(use))
     return buildCompleteName(use, user);
   SgDeclarationStatement *target = use->get_templateDeclaration();
-  const bool names_template = isSgTemplateClassDeclaration(target) ||
-                              isSgTemplateTypedefDeclaration(target);
+  const bool names_template = namesTypeTemplate(use);
   if (!names_template &&
       (isSgClassDeclaration(target) || isSgEnumDeclaration(target) ||
-       (isSgTypedefDeclaration(target) && !isSgNonrealDecl(scopeOwner(use)))))
+       (isSgTypedefDeclaration(target) &&
+        !isSgNonrealDecl(Outliner::scopeOwner(use)))))
     return Outliner::buildDependentName(target, user);
-  if (isSgTemplateClassDeclaration(target) && use->get_tpl_args().empty())
+  if (isSgTemplateClassDeclaration(target) && !Outliner::isTemplateId(use))
     if (SgClassDeclaration *record =
             findEnclosingClass(isSgTemplateClassDeclaration(target), user))
       return Outliner::buildDependentName(record, user);
   // What the qualifier names, or else the class that the name is found in.
-  SgNode *owner = scopeOwner(use);
+  SgNode *owner = Outliner::scopeOwner(use);
   if (isSgNonrealDecl(owner) == nullptr) {
     auto *record = isSgClassDefinition(
-        names_template ? static_cast<SgNode *>(target->get_scope()) : owner);
+        names_template || isSgTemplateVariableDeclaration(target)
+            ? static_cast<SgNode *>(target->get_scope())
+            : owner);
     owner = record != nullptr ? record->get_declaration() : nullptr;
   }
   SgNonrealDecl *outer =
@@ -417,20 +482,14 @@ static SgNonrealDecl *buildDependentUse(SgNonrealDecl *use,
   if (outer == nullptr)
     return nullptr;
   SgScopeStatement *scope = outer->get_nonreal_decl_scope();
-  if (use->get_tpl_args().empty())
+  if (!Outliner::isTemplateId(use))
     return buildName(use->get_name(), scope, nullptr, target);
   SgTemplateArgumentPtrList arguments;
   for (SgTemplateArgument *argument : use->get_tpl_args())
     arguments.push_back(copyArgument(argument));
-  if (!names_template)
-    target = buildName(use->get_name(), scope, nullptr, nullptr);
-  SgType *aliased_type = use->get_type()->get_aliased_type();
-  if (auto *named = isSgNamedType(aliased_type))
-    if (SgNonrealDecl *outside =
-            Outliner::buildDependentName(named->get_declaration(), user))
-      aliased_type = outside->get_type();
-  SgNonrealDecl *result =
-      buildName(use->get_name(), scope, &arguments, target, aliased_type);
+  target = targetInScope(use, scope);
+  SgNonrealDecl *result = buildName(use->get_name(), scope, &arguments, target,
+                                    aliasedType(use, user));
   result->set_has_template_keyword(true);
   return result;
 }

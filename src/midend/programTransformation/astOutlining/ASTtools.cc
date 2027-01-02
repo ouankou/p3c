@@ -415,10 +415,28 @@ void ASTtools::writeWholeQualifier(SgNonrealRefExp *name,
   name->set_explicit_name_qualification_length(length);
 }
 
+void ASTtools::expandMacrosAround(SgExpression *expression) {
+  std::vector<SgMacroExpansionExp *> macros;
+  for (SgNode *node = expression; node != nullptr && !isSgStatement(node);
+       node = node->get_parent())
+    if (auto *macro = isSgMacroExpansionExp(node))
+      macros.push_back(macro);
+  for (SgMacroExpansionExp *macro : macros)
+    SageInterface::expandMacro(macro);
+}
+
 std::vector<SgNode *> ASTtools::writtenNodes(SgNode *root) {
   WrittenNodes written;
   written.collect(root);
   return written.nodes;
+}
+
+SgFunctionDeclaration *ASTtools::outermostFunction(SgNode *node) {
+  SgFunctionDeclaration *function = nullptr;
+  for (; node != nullptr; node = node->get_parent())
+    if (auto *around = isSgFunctionDeclaration(node))
+      function = around;
+  return function;
 }
 
 std::vector<SgFunctionDefinition *>

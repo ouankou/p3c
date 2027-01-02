@@ -231,18 +231,7 @@ void rebindTransformedVariableReference(SgVarRefExp *reference,
     ROSE_ABORT();
   }
 
-  std::vector<SgMacroExpansionExp *> invalidated_macro_surfaces;
-  for (SgNode *owner = reference->get_parent(); owner != nullptr;
-       owner = owner->get_parent()) {
-    if (SgMacroExpansionExp *macro = isSgMacroExpansionExp(owner)) {
-      invalidated_macro_surfaces.push_back(macro);
-    }
-    if (isSgStatement(owner) != nullptr) {
-      break;
-    }
-  }
-  for (SgMacroExpansionExp *macro : invalidated_macro_surfaces)
-    SageInterface::expandMacro(macro);
+  ASTtools::expandMacrosAround(reference);
 
   if (SgExpression *source = reference->get_originalExpressionTree()) {
     size_t exact_edges = 0;

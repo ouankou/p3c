@@ -3406,21 +3406,6 @@ static void remapVarSyms(
     }
   };
 
-  auto retireEnclosingMacroSurfaces = [&](SgExpression *expression) {
-    std::vector<SgMacroExpansionExp *> macros;
-    for (SgNode *owner = expression; owner != NULL;
-         owner = owner->get_parent()) {
-      if (SgMacroExpansionExp *macro = isSgMacroExpansionExp(owner)) {
-        macros.push_back(macro);
-      }
-      if (isSgStatement(owner) != NULL)
-        break;
-    }
-
-    for (SgMacroExpansionExp *macro : macros)
-      SageInterface::expandMacro(macro);
-  };
-
   auto markVarRefRewrite = [&](SgVarRefExp *ref) {
     ROSE_ASSERT(ref != NULL);
     dropOriginalExpressionTreesInAncestors(ref);
@@ -3547,7 +3532,7 @@ static void remapVarSyms(
     // surface.  Publish the expanded semantic expression before inserting the
     // dereference so unparsing cannot replay the pre-remap invocation spelling.
     dropOriginalExpressionTreesInAncestors(ref_orig);
-    retireEnclosingMacroSurfaces(ref_orig);
+    ASTtools::expandMacrosAround(ref_orig);
     if (SgStatement *statement =
             SageInterface::getEnclosingStatement(ref_orig)) {
       markLocatedRewrite(statement);
@@ -4284,6 +4269,7 @@ static SgType *nameMixedType(SgType *type, SgBasicBlock *region,
 
 // Replaces the use of a member or an enumerator by a dependent name.
 static void replaceByName(SgExpression *use, SgNonrealDecl *member) {
+  ASTtools::expandMacrosAround(use);
   auto *symbol = isSgNonrealSymbol(member->get_symbol_from_symbol_table());
   auto *name = isSgNonrealRefExp(use);
   if (name != nullptr) {
@@ -4307,10 +4293,10 @@ static void replaceByName(SgExpression *use, SgNonrealDecl *member) {
         conversion->get_semantic_conversion_kind() ==
             SgCastExp::e_semantic_conversion_FunctionToPointerDecay;
     SageInterface::replaceExpression(is_converted ? conversion : use, name);
-    // A template argument has the type of its expression.
-    if (auto *argument = isSgTemplateArgument(name->get_parent()))
-      argument->set_type(name->get_type());
   }
+  // A template argument has the type of its expression.
+  if (auto *argument = isSgTemplateArgument(name->get_parent()))
+    argument->set_type(name->get_type());
   ASTtools::writeWholeQualifier(name);
 }
 
@@ -4486,6 +4472,14 @@ static void forgetConversions(SgBasicBlock *region) {
   }
 }
 
+// Is this the value in the declaration of an enumerator, which the tree keeps
+// under the name of the enumerator?
+static bool isOwnValue(SgValueExp *value) {
+  auto *enumerator = isSgInitializedName(value->get_parent()->get_parent());
+  return isSgEnumVal(value) != nullptr && enumerator != nullptr &&
+         isSgEnumDeclaration(enumerator->get_parent()) != nullptr;
+}
+
 // Writes a constant by its value if its source has one of these names, which
 // the outlined function doesn't know.
 static void writeValues(SgBasicBlock *region,
@@ -4493,7 +4487,7 @@ static void writeValues(SgBasicBlock *region,
   std::set<SgValueExp *> values;
   for (SgNode *node : ASTtools::writtenNodes(region))
     if (SgValueExp *value = ASTtools::evaluatedConstant(node);
-        value != nullptr && is_unknown(node))
+        value != nullptr && !isOwnValue(value) && is_unknown(node))
       values.insert(value);
   SageInterface::DeletionBatch replaced;
   for (SgValueExp *value : values) {
@@ -4504,19 +4498,98 @@ static void writeValues(SgBasicBlock *region,
   }
 }
 
+static SgNonrealDecl *nameOf(SgNonrealRefExp *use) {
+  return use->get_symbol()->get_declaration();
+}
+
+static bool isMemberOfObject(SgNonrealRefExp *name) {
+  auto *access = isSgBinaryOp(name->get_parent());
+  return (isSgDotExp(access) != nullptr || isSgArrowExp(access) != nullptr) &&
+         access->get_rhs_operand() == name;
+}
+
+static SgNonrealDecl *nameOutsideOfClass(SgNonrealDecl *name,
+                                         SgFunctionDeclaration *user) {
+  SgNonrealDecl *outside = Outliner::buildDependentName(name, user);
+  return outside != nullptr ? outside
+                            : Outliner::buildMemberOfEnclosingClass(name, user);
+}
+
 // Outside of a class template, its static members and its enumerators are
 // dependent names, such as `Outer<T>::function`.
 static SgNonrealDecl *nameOutsideOfTemplate(SgNode *node,
                                             SgFunctionDeclaration *user) {
   if (auto *name = isSgNonrealRefExp(node))
-    return isSgDotExp(node->get_parent()) || isSgArrowExp(node->get_parent())
-               ? nullptr
-               : Outliner::buildDependentName(
-                     name->get_symbol()->get_declaration(), user);
+    return isMemberOfObject(name) ? nullptr
+                                  : nameOutsideOfClass(nameOf(name), user);
   const auto [name, owner] = findMemberName(node);
   SgNonrealDecl *outer =
       owner != nullptr ? Outliner::buildDependentName(owner, user) : nullptr;
   return outer != nullptr ? memberOf(outer, name) : nullptr;
+}
+
+// Does an object belong to a class that depends on a template's parameter, or
+// is it a member of such an object?
+static bool isPartOfDependentObject(SgExpression *object) {
+  const std::vector<SgNode *> nodes = ASTtools::writtenNodes(object);
+  return std::any_of(nodes.begin(), nodes.end(), [](SgNode *node) {
+    auto *expression = isSgExpression(node);
+    return expression != nullptr && isSgExprListExp(node) == nullptr &&
+           Rose::AST::isDependentType(expression->get_type());
+  });
+}
+
+// Inside of a class template, the compiler knows which members of its objects
+// are templates.
+static bool needsTemplateKeyword(SgNonrealRefExp *name) {
+  const SgNonrealDecl *declaration = nameOf(name);
+  return Outliner::isTemplateId(declaration) &&
+         !declaration->get_has_template_keyword() &&
+         isPartOfDependentObject(
+             isSgBinaryOp(name->get_parent())->get_lhs_operand());
+}
+
+static bool isResolved(const SgNonrealRefExp *name) {
+  return name->get_resolved_function_declaration() != nullptr ||
+         name->get_resolved_variable_declaration() != nullptr;
+}
+
+// Names a member of an object outside of the class template.  Clang doesn't
+// find the template in a qualifier without all its namespaces if the type of
+// the object is dependent.
+static void nameMemberOfObject(SgNonrealRefExp *name,
+                               SgFunctionDeclaration *user) {
+  auto setName = [name](SgNonrealDecl *declaration) {
+    ASTtools::expandMacrosAround(name);
+    name->set_symbol(
+        isSgNonrealSymbol(declaration->get_symbol_from_symbol_table()));
+  };
+  SgNonrealDecl *known = nameOf(name);
+  const bool is_qualified =
+      isSgNonrealDecl(Outliner::scopeOwner(known)) != nullptr;
+  SgNonrealDecl *outside = nullptr;
+  // A name keeps the function that the source selects.
+  if (is_qualified && !isResolved(name)) {
+    outside = nameOutsideOfClass(known, user);
+    if (SgNonrealDecl *from_namespace = Outliner::buildNameFromNamespace(
+            outside != nullptr ? outside : known, user)) {
+      setName(from_namespace);
+      ASTtools::writeWholeQualifier(name, true);
+      return;
+    }
+  }
+  if (outside != nullptr) {
+    setName(outside);
+    ASTtools::writeWholeQualifier(name);
+    return;
+  }
+  if (needsTemplateKeyword(name))
+    setName(Outliner::addTemplateKeyword(known));
+  if (is_qualified &&
+      isPartOfDependentObject(
+          isSgBinaryOp(name->get_parent())->get_lhs_operand()) &&
+      Outliner::buildNameFromNamespace(known, user) != nullptr)
+    ASTtools::writeWholeQualifier(name, true);
 }
 
 static void nameTemplateMembers(SgBasicBlock *region) {
@@ -4524,9 +4597,13 @@ static void nameTemplateMembers(SgBasicBlock *region) {
   writeValues(region, [user](SgNode *node) {
     return nameOutsideOfTemplate(node, user) != nullptr;
   });
-  for (SgNode *node : ASTtools::writtenNodes(region))
+  for (SgNode *node : ASTtools::writtenNodes(region)) {
+    auto *name = isSgNonrealRefExp(node);
     if (SgNonrealDecl *outside = nameOutsideOfTemplate(node, user))
       replaceByName(isSgExpression(node), outside);
+    else if (name != nullptr && isMemberOfObject(name))
+      nameMemberOfObject(name, user);
+  }
 }
 
 // The members and enumerators of a type that became a template parameter are

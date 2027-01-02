@@ -478,24 +478,6 @@ static bool isInConstantExpression(SgExpression *expression) {
   return false;
 }
 
-static SgNode *qualifierOf(const SgNonrealDecl *name) {
-  return SageBuilder::getDeclarationScopeOwner(
-      isSgDeclarationScope(name->get_scope()));
-}
-
-// `object->Base<T>::name` needs all namespaces of the template if the type of
-// the object depends on a template: Clang doesn't find the template otherwise.
-static void qualifyFromGlobalScope(SgNonrealRefExp *name) {
-  SgNonrealDecl *declaration =
-      Outliner::buildNameFromNamespace(name->get_symbol()->get_declaration(),
-                                       getEnclosingFunctionDeclaration(name));
-  if (declaration == nullptr)
-    return;
-  name->set_symbol(
-      isSgNonrealSymbol(declaration->get_symbol_from_symbol_table()));
-  ASTtools::writeWholeQualifier(name, true);
-}
-
 // Is `Base<T>::name` a member of the object?  Only instances of the template
 // know what the name means.  An object can also name a static member, but the
 // address of a member isn't one of its object, and a constant is static.
@@ -511,7 +493,7 @@ static bool isImplicitBaseMember(SgNonrealRefExp *name,
                                 SgAddressOfOp::e_address_operand_qualified_id)
     return false;
   auto *owner = isSgDeclarationStatement(
-      qualifierOf(name->get_symbol()->get_declaration()));
+      Outliner::scopeOwner(name->get_symbol()->get_declaration()));
   auto *qualifier = isSgNonrealDecl(owner);
   SgType *type = qualifier != nullptr ? qualifier->get_type() : nullptr;
   if (qualifier != nullptr)
@@ -626,8 +608,6 @@ static void replaceImplicitMembers(const std::vector<SgExpression *> &members,
     SageInterface::publishGeneratedSubtreeOutputOwner(arrow, member);
 
     SageInterface::replaceExpression(member, arrow);
-    if (auto *name = isSgNonrealRefExp(member_ref))
-      qualifyFromGlobalScope(name);
   }
 }
 
@@ -637,10 +617,6 @@ void ASTtools::replaceThis(SgBasicBlock *body, SgVariableDeclaration *pointer) {
   const ImplicitThisUses implicit_uses = collectImplicitThisUses(body);
   SgVariableSymbol *symbol = SageInterface::getFirstVarSym(pointer);
   ROSE_ASSERT(symbol != nullptr);
-  for (const SgThisExp *object : this_exprs)
-    if (auto *arrow = isSgArrowExp(object->get_parent()))
-      if (auto *name = isSgNonrealRefExp(arrow->get_rhs_operand()))
-        qualifyFromGlobalScope(name);
   replaceThisExprs(this_exprs, pointer);
   replaceImplicitMemberFunctionCalls(implicit_uses.calls, symbol);
   replaceImplicitMembers(implicit_uses.members, symbol);
