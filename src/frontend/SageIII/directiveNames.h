@@ -90,6 +90,9 @@ public:
   // The same for a parameter of a function template
   bool hasDefaultTemplateArgument(SgFunctionDeclaration *declared,
                                   size_t parameter) const;
+  // The default type of the template parameter, or null
+  SgType *defaultTemplateType(SgFunctionDeclaration *declared,
+                              size_t parameter) const;
   // Whether only an instance of a template tells which function such a call
   // means
   bool isDependentCall(const std::vector<Component> &components, bool global,
@@ -198,6 +201,18 @@ private:
 // The statements of the scope and the declarations that it owns without a
 // place, such as those from included headers
 std::vector<SgStatement *> statementsOf(SgScopeStatement *scope);
+
+bool isSameArgument(SgTemplateArgument *first, SgTemplateArgument *second);
+
+// The template that a partial specialization belongs to, or the template itself
+SgTemplateClassDeclaration *
+primaryTemplate(SgTemplateClassDeclaration *class_template);
+
+// The instances of the class template that Sage knows, because the program uses
+// them
+
+std::vector<SgClassSymbol *>
+instancesOf(SgTemplateClassDeclaration *class_template);
 
 // A reference to a function, which can be a template or a member of a class.
 // The qualified name of a virtual function means exactly this function.

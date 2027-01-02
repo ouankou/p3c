@@ -469,14 +469,6 @@ SgTemplateArgumentPtrList ownArguments(SgTemplateClassDeclaration *record) {
   return arguments;
 }
 
-SgTemplateClassDeclaration *
-primaryTemplate(SgTemplateClassDeclaration *record) {
-  SgTemplateClassDeclaration *primary =
-      record->get_specializedTemplateDeclaration();
-  return isSgTemplateClassDeclaration((primary != nullptr ? primary : record)
-                                          ->get_firstNondefiningDeclaration());
-}
-
 // The parameter that is an argument by itself, or null
 SgTemplateParameter *parameterOf(SgTemplateArgument *argument) {
   if (auto *type = isSgTemplateType(argument->get_type()))
@@ -575,16 +567,6 @@ bool isCalled(SgTemplateParameter *parameter, const std::string &name) {
   return declared != nullptr && declared->get_name() == name;
 }
 
-bool isSameArgument(SgTemplateArgument *first, SgTemplateArgument *second) {
-  // "1 + 2" and "3" are the same argument.
-  if (first->get_argumentType() == SgTemplateArgument::nontype_argument &&
-      second->get_argumentType() == SgTemplateArgument::nontype_argument &&
-      SageInterface::haveSameIntegralValue(first->get_expression(),
-                                           second->get_expression()))
-    return true;
-  return SageInterface::templateArgumentEquivalence(first, second);
-}
-
 // The instances of the class templates that have these arguments
 std::vector<SgSymbol *>
 instancesOf(const std::vector<SgSymbol *> &templates,
@@ -592,27 +574,16 @@ instancesOf(const std::vector<SgSymbol *> &templates,
   std::vector<SgSymbol *> result;
   for (SgSymbol *symbol : templates) {
     auto *class_template = isSgTemplateClassSymbol(symbol);
-    auto *declaration =
-        class_template != nullptr
-            ? isSgTemplateClassDeclaration(class_template->get_declaration())
-            : nullptr;
-    if (declaration == nullptr)
+    if (class_template == nullptr)
       continue;
-    for (const auto &entry :
-         *declaration->get_scope()->get_symbol_table()->get_table()) {
-      auto *named = isSgClassSymbol(entry.second);
-      auto *instance =
-          named != nullptr
-              ? isSgTemplateInstantiationDecl(named->get_declaration())
-              : nullptr;
-      if (instance == nullptr ||
-          instance->get_templateDeclaration() != declaration)
-        continue;
+    for (SgClassSymbol *instance : instancesOf(
+             isSgTemplateClassDeclaration(class_template->get_declaration()))) {
       const SgTemplateArgumentPtrList &own =
-          instance->get_semanticTemplateArguments();
+          isSgTemplateInstantiationDecl(instance->get_declaration())
+              ->get_semanticTemplateArguments();
       if (std::equal(own.begin(), own.end(), arguments.begin(), arguments.end(),
                      isSameArgument))
-        result.push_back(named);
+        result.push_back(instance);
     }
   }
   return result;
@@ -652,6 +623,43 @@ std::vector<SgStatement *> statementsOf(SgScopeStatement *scope) {
     add(block->get_statements(), others);
   } else if (auto *definition = isSgClassDefinition(scope)) {
     add(definition->get_members(), others);
+  }
+  return result;
+}
+
+bool isSameArgument(SgTemplateArgument *first, SgTemplateArgument *second) {
+  // "1 + 2" and "3" are the same argument.
+  if (first->get_argumentType() == SgTemplateArgument::nontype_argument &&
+      second->get_argumentType() == SgTemplateArgument::nontype_argument &&
+      SageInterface::haveSameIntegralValue(first->get_expression(),
+                                           second->get_expression()))
+    return true;
+  return SageInterface::templateArgumentEquivalence(first, second);
+}
+
+SgTemplateClassDeclaration *
+primaryTemplate(SgTemplateClassDeclaration *record) {
+  SgTemplateClassDeclaration *primary =
+      record->get_specializedTemplateDeclaration();
+  return isSgTemplateClassDeclaration((primary != nullptr ? primary : record)
+                                          ->get_firstNondefiningDeclaration());
+}
+
+std::vector<SgClassSymbol *>
+instancesOf(SgTemplateClassDeclaration *class_template) {
+  std::vector<SgClassSymbol *> result;
+  for (const auto &entry :
+       *class_template->get_scope()->get_symbol_table()->get_table()) {
+    auto *symbol = isSgClassSymbol(entry.second);
+    auto *instance =
+        symbol != nullptr
+            ? isSgTemplateInstantiationDecl(symbol->get_declaration())
+            : nullptr;
+    if (instance != nullptr &&
+        instance->get_templateDeclaration()
+                ->get_firstNondefiningDeclaration() ==
+            class_template->get_firstNondefiningDeclaration())
+      result.push_back(symbol);
   }
   return result;
 }
@@ -1375,6 +1383,19 @@ bool DirectiveNames::hasDefaultTemplateArgument(SgFunctionDeclaration *declared,
                    nullptr ||
                declared_parameter->get_defaultTemplateArgument() != nullptr;
       });
+}
+
+SgType *DirectiveNames::defaultTemplateType(SgFunctionDeclaration *declared,
+                                            size_t parameter) const {
+  SgType *type = nullptr;
+  isGivenByDeclaration(declared, nullptr,
+                       [parameter, &type](SgFunctionDeclaration *function) {
+                         type = SageBuilder::getTemplateParameterList(function)
+                                    ->at(parameter)
+                                    ->get_defaultTypeParameter();
+                         return type != nullptr;
+                       });
+  return type;
 }
 
 bool DirectiveNames::isDependentCall(

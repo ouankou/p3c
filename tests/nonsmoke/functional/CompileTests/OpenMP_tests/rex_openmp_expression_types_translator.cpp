@@ -6,13 +6,24 @@
 
 // Every directive of the input follows a statement "(void)(expression);" and
 // has a clause "if(expression)". Both expressions must have the same type, call
-// the same functions and contain the same strings.
+// the same functions and contain the same strings. A clause calls a function
+// template, and the statement its instance.
 
 namespace {
 
 SgType *valueType(SgExpression *expression) {
   return Rose::AST::unspelledType(
       Rose::AST::referencedType(expression->get_type()));
+}
+
+SgFunctionDeclaration *templateOf(SgFunctionDeclaration *function) {
+  SgFunctionDeclaration *result = nullptr;
+  if (auto *instance = isSgTemplateInstantiationFunctionDecl(function))
+    result = instance->get_templateDeclaration();
+  else if (auto *instance =
+               isSgTemplateInstantiationMemberFunctionDecl(function))
+    result = instance->get_templateDeclaration();
+  return result != nullptr ? result : function;
 }
 
 std::vector<SgFunctionDeclaration *> calledFunctions(SgExpression *expression) {
@@ -26,7 +37,8 @@ std::vector<SgFunctionDeclaration *> calledFunctions(SgExpression *expression) {
     SgFunctionDeclaration *function = call->getAssociatedFunctionDeclaration();
     result.push_back(function != nullptr
                          ? isSgFunctionDeclaration(
-                               function->get_firstNondefiningDeclaration())
+                               templateOf(function)
+                                   ->get_firstNondefiningDeclaration())
                          : nullptr);
   }
   return result;
