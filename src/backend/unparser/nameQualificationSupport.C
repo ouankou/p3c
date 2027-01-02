@@ -2600,7 +2600,9 @@ bool is_exact_out_of_line_qualified_function_source_surface(
       std::count(structuralScope->getDeclarationList().begin(),
                  structuralScope->getDeclarationList().end(), declaration) == 1;
   return exactCanonicalFamily && exactDefinitionFamily && exactLexicalOwner &&
-         source != nullptr && source->get_line() > 0 && source->get_col() > 0 &&
+         source != nullptr &&
+         (source->isTransformation() ||
+          (source->get_line() > 0 && source->get_col() > 0)) &&
          source->get_physical_file_id() >= 0 &&
          !source->isCompilerGenerated() && !source->isFrontendSpecific() &&
          source->isOutputInCodeGeneration();

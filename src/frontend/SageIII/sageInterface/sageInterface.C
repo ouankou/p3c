@@ -30524,6 +30524,24 @@ bool SageInterface::isEquivalentType(const SgType *lhs, const SgType *rhs) {
   return equivalentType(lhs, rhs, nullptr);
 }
 
+namespace {
+
+// int list::size() const { ... }  int N::next() { ... }
+bool isDefinedOutsideOfScope(SgFunctionDeclaration *function) {
+  // An explicit specialization can be declared there, too:
+  //   template <> int list<int>::size();
+  if (function->isSpecialization())
+    return false;
+  SgNode *owner = function->get_parent();
+  if (auto *part = isSgNamespaceDefinitionStatement(owner))
+    owner = part->get_global_definition();
+  else if (isSgGlobal(owner) == nullptr)
+    return false;
+  return owner != function->get_scope();
+}
+
+} // namespace
+
 SgFunctionDeclaration *SageInterface::buildFunctionPrototype(
     SgFunctionDeclaration *functionDeclaration) {
   ASSERT_not_null(functionDeclaration);
@@ -30545,15 +30563,17 @@ SgFunctionDeclaration *SageInterface::buildFunctionPrototype(
         static_cast<void *>(functionDeclaration->get_definingDeclaration()));
     ROSE_ABORT();
   }
-  // template <> int list<int>::size();
-  if (isSgMemberFunctionDeclaration(functionDeclaration) != NULL &&
-      structuralOwner != scope && !functionDeclaration->isSpecialization()) {
+  if (isDefinedOutsideOfScope(functionDeclaration)) {
+    const char *kind =
+        isSgMemberFunctionDeclaration(functionDeclaration) != NULL
+            ? "class"
+            : "namespace";
     fprintf(stderr,
             "REX_AST_INVARIANT[function-prototype-owner]: member=%p name=%s "
-            "is structurally owned outside its semantic class scope; a "
-            "qualified out-of-class member prototype is ill-formed C++\n",
+            "is structurally owned outside its semantic %s scope; a "
+            "qualified out-of-%s member prototype is ill-formed C++\n",
             static_cast<void *>(functionDeclaration),
-            functionDeclaration->get_name().str());
+            functionDeclaration->get_name().str(), kind, kind);
     ROSE_ABORT();
   }
 
@@ -30578,6 +30598,17 @@ SgFunctionDeclaration *SageInterface::buildFunctionPrototype(
       functionDeclaration->getAttachedPreprocessingInfo() == NULL ||
       functionDeclaration->getAttachedPreprocessingInfo() !=
           nondefiningFunctionDeclaration->getAttachedPreprocessingInfo());
+  // template <> int N::get<int>();
+  nondefiningFunctionDeclaration->set_name_qualification_length(
+      functionDeclaration->get_name_qualification_length());
+  nondefiningFunctionDeclaration->set_global_qualification_required(
+      functionDeclaration->get_global_qualification_required());
+  nondefiningFunctionDeclaration->set_source_name_qualification_present(
+      functionDeclaration->get_source_name_qualification_present());
+  nondefiningFunctionDeclaration->set_source_name_global_qualification(
+      functionDeclaration->get_source_name_global_qualification());
+  nondefiningFunctionDeclaration->get_source_name_qualification_tokens() =
+      functionDeclaration->get_source_name_qualification_tokens();
 
   return nondefiningFunctionDeclaration;
 }
@@ -30702,19 +30733,14 @@ SgDeclarationStatement *SageInterface::replaceFunctionDefinitionWithDeclaration(
     ROSE_ABORT();
   }
 
-  SgMemberFunctionDeclaration *member =
-      isSgMemberFunctionDeclaration(functionDefinition);
-  // An explicit specialization can be declared outside of its class, too.
-  const bool isOutOfClassMember =
-      member != NULL && functionDefinition->get_parent() != semanticScope &&
-      !functionDefinition->isSpecialization();
+  const bool isOutsideOfScope = isDefinedOutsideOfScope(functionDefinition);
 
   SgDeclarationStatement *sourceReplacement = NULL;
   SgFunctionDeclaration *prototype = NULL;
-  if (isOutOfClassMember) {
-    // The existing class-owned declaration remains the legal prototype.  The
-    // removed namespace-scope source surface is represented explicitly by an
-    // empty declaration so comments and directives retain a typed owner.
+  if (isOutsideOfScope) {
+    // The declaration in the class or namespace remains the legal prototype.
+    // The removed source surface is represented explicitly by an empty
+    // declaration so comments and directives retain a typed owner.
     sourceReplacement = SageBuilder::buildEmptyDeclaration(
         SgEmptyDeclaration::e_empty_declaration_zero_width_source_replacement);
   } else {
@@ -30853,13 +30879,12 @@ SgDeclarationStatement *SageInterface::replaceFunctionDefinitionWithDeclaration(
             static_cast<void *>(prototype), prototype->get_name().str());
     ROSE_ABORT();
   }
-  if (isOutOfClassMember &&
-      (isSgEmptyDeclaration(sourceReplacement) == NULL ||
-       sourceReplacement->get_scope() != structuralOwner ||
-       canonicalFirst->get_parent() == auxiliaryOwner)) {
+  if (isOutsideOfScope && (isSgEmptyDeclaration(sourceReplacement) == NULL ||
+                           sourceReplacement->get_scope() != structuralOwner ||
+                           canonicalFirst->get_parent() == auxiliaryOwner)) {
     fprintf(stderr,
             "REX_AST_INVARIANT[function-definition-member-surface]: "
-            "member=%p name=%s has no class-owned prototype and explicit "
+            "member=%p name=%s has no prototype in its scope and explicit "
             "empty lexical replacement\n",
             static_cast<void *>(functionDefinition),
             functionDefinition->get_name().str());
