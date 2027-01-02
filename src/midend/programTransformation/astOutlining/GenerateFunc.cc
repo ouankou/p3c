@@ -3658,7 +3658,6 @@ static void remapVarSyms(
                               SgExpression *replacement) {
     const std::vector<CheckedCastSnapshot> enclosing_casts =
         captureEnclosingCheckedCasts(ref_orig);
-    SgNode *exact_owner = ref_orig->get_parent();
     // Replacing a reference inside a macro-expanded expression invalidates
     // both legacy original-expression trees and the typed macro invocation
     // surface.  Publish the expanded semantic expression before inserting the
@@ -3672,6 +3671,7 @@ static void remapVarSyms(
       propagateTransformationToStatementAncestors(statement);
     }
 
+    SgNode *exact_owner = ref_orig->get_parent();
     // Keep the old node detached (instead of deep-deleting) while iterating
     // over a pre-collected reference list to avoid stale pointer reuse.
     SageInterface::replaceExpression(ref_orig, replacement, true);
