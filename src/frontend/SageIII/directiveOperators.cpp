@@ -135,6 +135,8 @@ struct Candidate {
   bool is_member;
   // One for each operand, also if the function takes them in another order
   ArgumentConversions conversions;
+  // Null for most built-in operators
+  SgType *result = nullptr;
   Rewriting rewriting = Rewriting::none;
 };
 
@@ -190,34 +192,35 @@ bool areAllPossible(const ArgumentConversions &conversions) {
 // Nothing if the function doesn't take the operands. For a template, the
 // conversions are those of the best instance. The block is the one that
 // declares the function, or null.
-std::optional<ArgumentConversions>
-conversionsTo(const DirectiveNames::OperatorFunction &candidate,
-              Surface surface, const CallArguments &operands,
-              const DirectiveNames &names, SgScopeStatement *block = nullptr) {
-  SgFunctionDeclaration *function = candidate.symbol->get_declaration();
+std::optional<Candidate>
+candidateFor(const DirectiveNames::OperatorFunction &member, Surface surface,
+             const CallArguments &operands, const DirectiveNames &names,
+             SgScopeStatement *block = nullptr) {
+  SgFunctionDeclaration *function = member.symbol->get_declaration();
   ArgumentConversions conversions;
-  if (candidate.definition != nullptr)
-    conversions.push_back(SageInterface::isStatic(function)
-                              ? ArgumentConversion::toUnusedObject()
-                              : ArgumentConversion::toObject(
-                                    function->get_type(), candidate.definition,
-                                    operands.front()));
+  if (member.definition != nullptr)
+    conversions.push_back(
+        SageInterface::isStatic(function)
+            ? ArgumentConversion::toUnusedObject()
+            : ArgumentConversion::toObject(
+                  function->get_type(), member.definition, operands.front()));
   CallArguments arguments(operands.begin() + conversions.size(),
                           operands.end());
   const size_t count = arguments.size();
   // A postfix operator has an unused parameter.
   if (isPostfix(surface))
     arguments.push_back(CallArgument::zero());
-  const std::optional<SgTypePtrList> parameters =
-      parametersForArguments(function, arguments, names, block);
-  if (!parameters)
+  const std::optional<CallSignature> signature =
+      signatureForArguments(function, arguments, names, block);
+  if (!signature)
     return std::nullopt;
   for (size_t index = 0; index < count; ++index)
     conversions.push_back(ArgumentConversion::toParameter(
-        (*parameters)[index], arguments[index], names.directive()));
+        signature->parameters[index], arguments[index], names.directive()));
   if (!areAllPossible(conversions))
     return std::nullopt;
-  return conversions;
+  return Candidate{member.symbol, member.definition != nullptr,
+                   std::move(conversions), signature->result};
 }
 
 // For operands that are no objects of classes, a function counts only if it has
@@ -312,20 +315,24 @@ void addConvertedFunctions(const CallArguments &operands, SgNode *directive,
       candidates.push_back(
           {isSgFunctionSymbol(
                conversion->search_for_symbol_from_symbol_table()),
-           true, std::move(conversions)});
+           true, std::move(conversions), result});
   }
 }
 
 // The object is null if the function isn't a member of a class.
-SgExpression *buildCallOf(SgFunctionSymbol *function, Surface surface,
+SgExpression *buildCallOf(const Candidate &candidate, Surface surface,
                           SgExpression *object, SgExprListExp *arguments) {
+  SgFunctionSymbol *function = candidate.function;
   SgExpression *callee = nullptr;
   if (object != nullptr) {
-    SgExpression *member = SageBuilder::buildMemberFunctionRefExp(
-        isSgMemberFunctionSymbol(function), false, false);
+    SgExpression *member =
+        isFunctionTemplate(function->get_declaration())
+            ? buildFunctionReference(function, false)
+            : SageBuilder::buildMemberFunctionRefExp(
+                  isSgMemberFunctionSymbol(function), false, false);
     callee = SageBuilder::buildDotExp(object, member, member->get_type());
   } else {
-    callee = SageBuilder::buildFunctionRefExp(function);
+    callee = buildFunctionReference(function, false);
   }
   SgUnsignedCharList roles(arguments->get_expressions().size(),
                            SgFunctionCallExp::e_source_operator_operand);
@@ -333,9 +340,8 @@ SgExpression *buildCallOf(SgFunctionSymbol *function, Surface surface,
     arguments->append_expression(SageBuilder::buildIntVal(0));
     roles.push_back(SgFunctionCallExp::e_semantic_operator_operand);
   }
-  SgFunctionCallExp *call = SageBuilder::buildFunctionCallExp(
-      callee, isSgFunctionType(function->get_type())->get_return_type(),
-      arguments);
+  SgFunctionCallExp *call =
+      SageBuilder::buildFunctionCallExp(callee, candidate.result, arguments);
   call->set_uses_operator_syntax(true);
   call->set_source_operator_surface(surface);
   call->set_source_operator_callee_form(
@@ -345,12 +351,19 @@ SgExpression *buildCallOf(SgFunctionSymbol *function, Surface surface,
   return call;
 }
 
-// The functions that take the operands. Sage knows an instance of a template
-// only if the program uses it, so none of them can be chosen.
+// The functions that take the operands
 struct Candidates {
   std::vector<Candidate> functions;
   // With the conversions of the best instance
   std::vector<Candidate> templates;
+
+  void add(Candidate candidate) {
+    (isFunctionTemplate(candidate.function->get_declaration()) ? templates
+                                                               : functions)
+        .push_back(std::move(candidate));
+  }
+  // The only function is the right one, because the program is valid.
+  bool haveOne() const { return functions.size() + templates.size() == 1; }
 };
 
 bool areAllCertain(const Candidate &candidate) {
@@ -366,9 +379,7 @@ const Candidate *bestOf(const Candidates &candidates) {
   const auto best = bestFunction(candidates.functions, isBetter);
   if (best == candidates.functions.end())
     return nullptr;
-  // The only function is the right one, because the program is valid.
-  if (!areAllCertain(*best) &&
-      candidates.functions.size() + candidates.templates.size() > 1)
+  if (!areAllCertain(*best) && !candidates.haveOne())
     return nullptr;
   // An equally good instance of a template isn't better.
   const bool is_clear =
@@ -384,7 +395,8 @@ std::string problemOf(const Candidates &candidates, const std::string &name) {
   if (candidates.functions.empty())
     return candidates.templates.empty()
                ? "no function '" + name + "' takes the arguments"
-               : "'" + name + "' is a function template";
+               : "several function templates '" + name +
+                     "' can take the arguments";
   if (!candidates.templates.empty())
     return "an instance of the function template '" + name +
            "' can be better than the other functions";
@@ -409,7 +421,6 @@ void addFunctions(Surface surface, const CallArguments &operands,
   for (const DirectiveNames::OperatorFunction &candidate :
        names.operatorFunctions(functionName(surface), types)) {
     SgFunctionSymbol *function = candidate.symbol;
-    const bool is_template = isFunctionTemplate(function->get_declaration());
     // The assignment of a class hides those of its base classes.
     if (surface == SgFunctionCallExp::e_binary_assign &&
         (candidate.definition == nullptr ||
@@ -417,21 +428,21 @@ void addFunctions(Surface surface, const CallArguments &operands,
              candidate.definition->get_declaration()->get_type(),
              types.front())))
       continue;
-    if (!has_object && !is_template && !takesEnumeration(function, types))
+    if (!has_object && !isFunctionTemplate(function->get_declaration()) &&
+        !takesEnumeration(function, types))
       continue;
     if (rewriting != Rewriting::none &&
         surface == SgFunctionCallExp::e_binary_equal &&
         !names.isRewriteTarget(candidate, types.front()))
       continue;
-    std::optional<ArgumentConversions> conversions =
-        conversionsTo(candidate, surface, operands, names);
-    if (!conversions)
+    std::optional<Candidate> found =
+        candidateFor(candidate, surface, operands, names);
+    if (!found)
       continue;
     if (rewriting == Rewriting::swapped)
-      std::reverse(conversions->begin(), conversions->end());
-    (is_template ? candidates.templates : candidates.functions)
-        .push_back({function, candidate.definition != nullptr,
-                    std::move(*conversions), rewriting});
+      std::reverse(found->conversions.begin(), found->conversions.end());
+    found->rewriting = rewriting;
+    candidates.add(std::move(*found));
   }
 }
 
@@ -449,6 +460,15 @@ void addRewrittenFunctions(Surface comparison, const CallArguments &operands,
     addFunctions(surface, operands, Rewriting::same_order, names, candidates);
   addFunctions(surface, {operands.back(), operands.front()}, Rewriting::swapped,
                names, candidates);
+}
+
+// Whether the operator can have its built-in meaning for the operands
+bool canBeBuiltIn(Surface surface, const CallArguments &operands,
+                  SgNode *directive) {
+  std::vector<Candidate> functions;
+  addBuiltInOperator(surface, operands, directive, functions);
+  return !functions.empty() || surface == SgFunctionCallExp::e_address_of ||
+         surface == SgFunctionCallExp::e_binary_assign;
 }
 
 // Whether the operator has the type bool, like the built-in one, no matter
@@ -469,8 +489,8 @@ bool isTruth(Surface surface, const Candidates &candidates) {
 }
 
 // The best function for the operands. It is null if the operator has its
-// built-in meaning. For a comparison by an instance of a template, it is one of
-// the templates that can have this instance.
+// built-in meaning, or for a comparison by a function that isn't clear. The
+// result of the latter is known.
 Candidate findFunction(Surface surface, const CallArguments &operands,
                        const DirectiveNames &names, bool can_rewrite) {
   const std::string name = functionName(surface);
@@ -490,9 +510,16 @@ Candidate findFunction(Surface surface, const CallArguments &operands,
   }
   if (candidates.templates.empty())
     return {nullptr, false, {}};
-  if (!isTruth(surface, candidates))
-    fail(problemOf(candidates, name));
-  return candidates.templates.front();
+  const bool can_be_built_in =
+      canBeBuiltIn(surface, operands, names.directive());
+  if (candidates.haveOne() && !can_be_built_in)
+    return candidates.templates.front();
+  if (isTruth(surface, candidates))
+    return {nullptr, false, {}, SageBuilder::buildBoolType()};
+  if (candidates.haveOne())
+    fail("an instance of the function template '" + name +
+         "' can be better than the built-in operator");
+  fail(problemOf(candidates, name));
 }
 
 // Whether the type is "std::strong_ordering" or one of the other two classes of
@@ -520,8 +547,9 @@ bool isComparisonCategory(SgType *type) {
 // The type of a comparison through a function for another operator
 SgType *typeOfRewritten(Surface surface, const Candidate &candidate,
                         const DirectiveNames &names) {
-  SgType *result =
-      candidate.function->get_declaration()->get_type()->get_return_type();
+  SgType *result = candidate.result;
+  if (Rose::AST::isDependentType(result))
+    return SgTypeDependent::createType();
   SgType *truth = SageBuilder::buildBoolType();
   if (surface == SgFunctionCallExp::e_binary_equal ||
       surface == SgFunctionCallExp::e_binary_not_equal) {
@@ -536,9 +564,9 @@ SgType *typeOfRewritten(Surface surface, const Candidate &candidate,
   CallArguments operands = {CallArgument(result), CallArgument::zero()};
   if (candidate.rewriting == Rewriting::swapped)
     std::swap(operands.front(), operands.back());
-  if (SgFunctionSymbol *function =
-          findFunction(surface, operands, names, false).function)
-    return function->get_declaration()->get_type()->get_return_type();
+  const Candidate order = findFunction(surface, operands, names, false);
+  if (order.result != nullptr)
+    return order.result;
   if (builtInFunctions(BuiltInOperator::order, operands, names.directive())
           .empty())
     fail("the result of 'operator<=>' cannot be compared with 0");
@@ -574,11 +602,9 @@ SgExpression *DirectiveOperators::build(Surface surface, SgExpression *left,
   const Candidate best = findFunction(surface, operands, names_, can_rewrite);
   SgFunctionSymbol *function = best.function;
   if (function == nullptr)
-    return nullptr;
-  // Sage doesn't know the instance, only what it returns.
-  if (isFunctionTemplate(function->get_declaration()))
-    return buildBuiltInOperation(surface, left, right,
-                                 SageBuilder::buildBoolType());
+    return best.result != nullptr
+               ? buildBuiltInOperation(surface, left, right, best.result)
+               : nullptr;
   // As in ordinary code, Sage has no node for the call of the function.
   if (best.rewriting != Rewriting::none)
     return buildBuiltInOperation(surface, left, right,
@@ -589,7 +615,7 @@ SgExpression *DirectiveOperators::build(Surface surface, SgExpression *left,
     arguments->append_expression(left);
   if (right != nullptr)
     arguments->append_expression(right);
-  return buildCallOf(function, surface, is_member ? left : nullptr, arguments);
+  return buildCallOf(best, surface, is_member ? left : nullptr, arguments);
 }
 
 SgExpression *DirectiveOperators::buildCall(SgExpression *object,
@@ -598,18 +624,18 @@ SgExpression *DirectiveOperators::buildCall(SgExpression *object,
   for (SgExpression *argument : arguments->get_expressions())
     operands.emplace_back(argument);
   const auto surface = SgFunctionCallExp::e_call_operator_surface;
-  SgFunctionSymbol *function =
-      findFunction(surface, operands, names_, false).function;
-  if (function == nullptr)
+  const Candidate best = findFunction(surface, operands, names_, false);
+  if (best.function == nullptr)
     fail("the object has no 'operator()' for the arguments");
-  if (function->get_declaration()
+  if (best.function->get_declaration()
           ->get_specialFunctionModifier()
           .isConversion()) {
-    SgExpression *callee = convertObject(object, function->get_declaration());
+    SgExpression *callee =
+        convertObject(object, best.function->get_declaration());
     return SageBuilder::buildFunctionCallExp(
         callee, calledType(callee->get_type())->get_return_type(), arguments);
   }
-  return buildCallOf(function, surface, object, arguments);
+  return buildCallOf(best, surface, object, arguments);
 }
 
 SgExpression *DirectiveOperators::buildArrowBase(SgExpression *object) const {
@@ -654,16 +680,13 @@ SgFunctionSymbol *DirectiveOperators::selectFunction(
                               definition->get_declaration()->get_type())));
   }
   Candidates candidates;
-  for (SgFunctionSymbol *function : functions) {
-    std::optional<ArgumentConversions> conversions = conversionsTo(
-        {function, definition}, SgFunctionCallExp::e_no_operator_surface,
-        operands, names_, called.block);
-    if (conversions)
-      (isFunctionTemplate(function->get_declaration()) ? candidates.templates
-                                                       : candidates.functions)
-          .push_back(
-              {function, definition != nullptr, std::move(*conversions)});
-  }
+  for (SgFunctionSymbol *function : functions)
+    if (std::optional<Candidate> candidate = candidateFor(
+            {function, definition}, SgFunctionCallExp::e_no_operator_surface,
+            operands, names_, called.block))
+      candidates.add(std::move(*candidate));
+  if (candidates.functions.empty() && candidates.haveOne())
+    return candidates.templates.front().function;
   if (const Candidate *best = bestOf(candidates))
     return best->function;
   failCall(problemOf(candidates, name));

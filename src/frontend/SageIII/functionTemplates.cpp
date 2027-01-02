@@ -192,11 +192,33 @@ public:
       type = unqualifiedValueType(type);
       if (SgPointerType *pointer = decayedPointerType(type))
         type = pointer;
-      object = unqualifiedValueType(object);
     } else if (isForLvalue(parameter, argument)) {
       type = SageBuilder::buildReferenceType(type);
     }
     return match(object, type);
+  }
+
+  // For a parameter that no argument determines
+  void useDefault(SgTemplateType *parameter, SgType *type) {
+    const std::pair position(parameter->get_template_parameter_depth(),
+                             parameter->get_template_parameter_position());
+    if (types_.count(position) == 0)
+      if (SgType *known = substitute(type))
+        types_.emplace(position, known);
+  }
+
+  // The type that the instance returns. Null if it isn't clear.
+  SgType *resultOf(SgType *type) const {
+    if (!isReference(type))
+      return substitute(type);
+    SgType *object = substitute(referencedType(type));
+    if (object == nullptr)
+      return nullptr;
+    // A reference to a reference that isn't "&&" twice is one to an lvalue.
+    if (isSgReferenceType(unspelledType(type)) != nullptr ||
+        isSgReferenceType(object) != nullptr)
+      return SageBuilder::buildReferenceType(referencedType(object));
+    return SageBuilder::buildRvalueReferenceType(referencedType(object));
   }
 
   // The type of the parameter in the instance
@@ -325,26 +347,58 @@ private:
     auto *object = isSgClassType(unspelledType(type));
     if (object == nullptr)
       return false;
-    auto *known = isSgClassType(unspelledType(pattern));
-    const SgName name =
-        known != nullptr
-            ? isSgTemplateClassDeclaration(known->get_declaration())
-                  ->get_templateName()
-            : SgName();
     std::vector<SgType *> found;
-    if (!findInstances(object, name, found))
+    if (!findInstances(object, templateOf(pattern), found))
       return true;
-    if (found.size() == 1)
-      classes_[pattern] = found.front();
-    return !found.empty();
+    if (found.size() != 1)
+      return !found.empty();
+    classes_[pattern] = found.front();
+    return matchArguments(dependentName(pattern),
+                          isSgTemplateInstantiationDecl(
+                              isSgClassType(found.front())->get_declaration()));
   }
 
-  // The name is empty for all templates. Returns false if a class isn't known.
-  static bool findInstances(SgClassType *type, const SgName &name,
+  // The instance has further arguments for defaults. After a pack, the
+  // positions don't tell which arguments belong together.
+  bool matchArguments(SgNonrealDecl *pattern,
+                      SgTemplateInstantiationDecl *instance) {
+    if (pattern == nullptr)
+      return true;
+    const SgTemplateArgumentPtrList &patterns = pattern->get_tpl_args();
+    const SgTemplateArgumentPtrList &arguments =
+        instance->get_semanticTemplateArguments();
+    for (size_t index = 0; index < patterns.size() && index < arguments.size();
+         ++index) {
+      if (patterns[index]->get_is_pack_element())
+        return true;
+      if (patterns[index]->get_argumentType() ==
+              SgTemplateArgument::type_argument &&
+          arguments[index]->get_argumentType() ==
+              SgTemplateArgument::type_argument &&
+          !match(patterns[index]->get_type(), arguments[index]->get_type()))
+        return false;
+    }
+    return true;
+  }
+
+  // Null if the template itself is a parameter
+  static SgTemplateClassDeclaration *templateOf(SgType *pattern) {
+    if (auto *record = isSgClassType(unspelledType(pattern)))
+      return isSgTemplateClassDeclaration(record->get_declaration());
+    return isSgTemplateClassDeclaration(
+        dependentName(pattern)->get_templateDeclaration());
+  }
+
+  // Finds all instances if the template is null. Returns false if a class isn't
+  // known.
+  static bool findInstances(SgClassType *type,
+                            SgTemplateClassDeclaration *class_template,
                             std::vector<SgType *> &found) {
     auto *instance = isSgTemplateInstantiationDecl(type->get_declaration());
     if (instance != nullptr &&
-        (name.is_null() || instance->get_templateName() == name)) {
+        (class_template == nullptr ||
+         primaryTemplate(instance->get_templateDeclaration()) ==
+             primaryTemplate(class_template))) {
       found.push_back(type);
       return true;
     }
@@ -356,10 +410,48 @@ private:
          declaration->get_definition()->get_inheritances()) {
       SgClassDeclaration *base_class = base->get_base_class();
       if (base_class == nullptr ||
-          !findInstances(isSgClassType(base_class->get_type()), name, found))
+          !findInstances(isSgClassType(base_class->get_type()), class_template,
+                         found))
         return false;
     }
     return true;
+  }
+
+  bool isArgumentFor(SgTemplateArgument *pattern,
+                     SgTemplateArgument *argument) const {
+    if (pattern->get_is_pack_element())
+      return false;
+    if (pattern->get_argumentType() != SgTemplateArgument::type_argument ||
+        argument->get_argumentType() != SgTemplateArgument::type_argument)
+      return isSameArgument(pattern, argument);
+    SgType *type = substitute(pattern->get_type());
+    return type != nullptr &&
+           SageInterface::isEquivalentType(type, argument->get_type());
+  }
+
+  // Null if Sage doesn't know the instance, or if the pattern leaves out
+  // arguments
+  SgType *instanceOf(SgNonrealDecl *pattern) const {
+    auto *class_template =
+        pattern != nullptr
+            ? isSgTemplateClassDeclaration(pattern->get_templateDeclaration())
+            : nullptr;
+    if (class_template == nullptr)
+      return nullptr;
+    const SgTemplateArgumentPtrList &patterns = pattern->get_tpl_args();
+    for (SgClassSymbol *symbol : instancesOf(class_template)) {
+      const SgTemplateArgumentPtrList &arguments =
+          isSgTemplateInstantiationDecl(symbol->get_declaration())
+              ->get_semanticTemplateArguments();
+      if (std::equal(
+              patterns.begin(), patterns.end(), arguments.begin(),
+              arguments.end(),
+              [this](SgTemplateArgument *wanted, SgTemplateArgument *argument) {
+                return isArgumentFor(wanted, argument);
+              }))
+        return symbol->get_type();
+    }
+    return nullptr;
   }
 
   // Null if the type isn't clear
@@ -377,12 +469,16 @@ private:
     } else if (const auto found = classes_.find(pattern);
                found != classes_.end()) {
       result = found->second;
+    } else if (isInstanceOfClassTemplate(pattern)) {
+      result = instanceOf(dependentName(pattern));
     } else if (auto *pointer = isSgPointerType(unspelledType(pattern))) {
       if (isSgPointerMemberType(pointer) == nullptr)
         if (SgType *type = substitute(pointer->get_base_type()))
           result = SageBuilder::buildPointerType(type);
     }
-    return result != nullptr ? withQualifiers(result, qualifiers) : nullptr;
+    return result == nullptr || isReference(result)
+               ? result
+               : withQualifiers(result, qualifiers);
   }
 
   // By depth and position
@@ -391,27 +487,36 @@ private:
   std::map<SgType *, SgType *> classes_;
 };
 
-// The template parameters that the arguments of a call must determine
-SgTemplateParameterPtrList requiredParameters(SgFunctionDeclaration *function,
-                                              const DirectiveNames &names) {
+struct TemplateParameters {
+  // The ones that the arguments of a call must determine
   SgTemplateParameterPtrList required;
-  const SgTemplateParameterPtrList &parameters =
-      *SageBuilder::getTemplateParameterList(function);
-  for (size_t index = 0; index < parameters.size(); ++index)
-    if (!parameters[index]->get_is_parameter_pack() &&
-        !names.hasDefaultTemplateArgument(function, index))
-      required.push_back(parameters[index]);
-  return required;
-}
+  std::vector<std::pair<SgTemplateType *, SgType *>> defaults;
+
+  TemplateParameters(SgFunctionDeclaration *function,
+                     const DirectiveNames &names) {
+    const SgTemplateParameterPtrList &parameters =
+        *SageBuilder::getTemplateParameterList(function);
+    for (size_t index = 0; index < parameters.size(); ++index) {
+      if (parameters[index]->get_is_parameter_pack())
+        continue;
+      if (!names.hasDefaultTemplateArgument(function, index))
+        required.push_back(parameters[index]);
+      else if (SgType *type = names.defaultTemplateType(function, index))
+        defaults.emplace_back(isSgTemplateType(parameters[index]->get_type()),
+                              type);
+    }
+  }
+};
 
 // There is one parameter for each argument, and perhaps further ones with
 // default arguments. A pack stands for the parameters from its position on.
-std::optional<SgTypePtrList>
-parametersOfBestInstance(const SgTypePtrList &parameters, size_t pack,
-                         const SgTemplateParameterPtrList &required,
-                         const CallArguments &arguments) {
+std::optional<CallSignature>
+signatureOfBestInstance(const SgTypePtrList &parameters, size_t pack,
+                        SgType *result,
+                        const TemplateParameters &template_parameters,
+                        const CallArguments &arguments) {
   Deduction deduction;
-  for (const SgTemplateParameter *parameter : required)
+  for (const SgTemplateParameter *parameter : template_parameters.required)
     if (std::none_of(
             parameters.begin(), parameters.begin() + arguments.size(),
             [parameter](SgType *type) { return determines(type, parameter); }))
@@ -420,6 +525,8 @@ parametersOfBestInstance(const SgTypePtrList &parameters, size_t pack,
     if (isDependentType(parameters[index]) &&
         !deduction.deduce(parameters[index], arguments[index]))
       return std::nullopt;
+  for (const auto &[parameter, type] : template_parameters.defaults)
+    deduction.useDefault(parameter, type);
   SgTypePtrList types;
   for (size_t index = 0; index < arguments.size(); ++index) {
     SgType *parameter = parameters[index];
@@ -433,7 +540,7 @@ parametersOfBestInstance(const SgTypePtrList &parameters, size_t pack,
       return std::nullopt;
     types.push_back(element.typeOf(parameter, arguments[index]));
   }
-  return types;
+  return CallSignature{types, deduction.resultOf(result)};
 }
 
 } // namespace
@@ -444,10 +551,10 @@ bool isFunctionTemplate(SgFunctionDeclaration *function) {
   return parameters != nullptr && !parameters->empty();
 }
 
-std::optional<SgTypePtrList>
-parametersForArguments(SgFunctionDeclaration *function,
-                       const CallArguments &arguments,
-                       const DirectiveNames &names, SgScopeStatement *block) {
+std::optional<CallSignature>
+signatureForArguments(SgFunctionDeclaration *function,
+                      const CallArguments &arguments,
+                      const DirectiveNames &names, SgScopeStatement *block) {
   const bool is_template = isFunctionTemplate(function);
   const SgTypePtrList &types = function->get_type()->get_arguments();
   const SgInitializedNamePtrList &declared = function->get_args();
@@ -474,17 +581,21 @@ parametersForArguments(SgFunctionDeclaration *function,
   }
   if (parameters.size() < arguments.size() && !has_ellipsis)
     return std::nullopt;
+  SgType *result = function->get_type()->get_return_type();
   if (is_template) {
     const size_t named = std::min(arguments.size(), parameters.size());
-    std::optional<SgTypePtrList> instance = parametersOfBestInstance(
-        parameters, pack, requiredParameters(function, names),
+    std::optional<CallSignature> instance = signatureOfBestInstance(
+        parameters, pack, result, TemplateParameters(function, names),
         CallArguments(arguments.begin(), arguments.begin() + named));
     if (!instance)
       return std::nullopt;
-    parameters = std::move(*instance);
+    parameters = std::move(instance->parameters);
+    result = instance->result;
+    if (result == nullptr)
+      result = SgTypeDependent::createType();
   }
   parameters.resize(arguments.size(), has_ellipsis ? types.back() : nullptr);
-  return parameters;
+  return CallSignature{parameters, result};
 }
 
 bool canConvertTo(SgFunctionDeclaration *conversion, SgType *type) {

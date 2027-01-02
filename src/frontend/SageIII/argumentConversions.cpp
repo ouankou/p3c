@@ -828,11 +828,11 @@ void ArgumentConversion::useConstructor(SgType *parameter,
          constructorsOf(definition, members)) {
       if (constructor->get_functionModifier().isExplicit())
         continue;
-      const std::optional<SgTypePtrList> parameters =
-          parametersForArguments(constructor, {argument}, names, nullptr);
-      if (!parameters)
+      const std::optional<CallSignature> signature =
+          signatureForArguments(constructor, {argument}, names, nullptr);
+      if (!signature)
         continue;
-      SgType *type = parameters->front();
+      SgType *type = signature->parameters.front();
       const ArgumentConversion conversion =
           isSgTypeEllipse(type) != nullptr ? toEllipsis()
                                            : standard(type, argument, target);

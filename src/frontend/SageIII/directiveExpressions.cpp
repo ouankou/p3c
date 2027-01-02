@@ -300,8 +300,21 @@ SgExpression *DirectiveExpressions::buildCall(SgExpression *callee,
   if (isSgClassType(DirectiveExpressionTypes::valueType(type)) != nullptr &&
       !DirectiveExpressionTypes::isDependentValue(type))
     return operators_.buildCall(callee, arguments);
-  return SageBuilder::buildFunctionCallExp(callee, types.ofCall(callee),
-                                           arguments);
+  auto *call = SageBuilder::buildFunctionCallExp(callee, types.ofCall(callee),
+                                                 arguments);
+  // The declared type of a template has the names of its parameters.
+  SgFunctionDeclaration *function = call->getAssociatedFunctionDeclaration();
+  if (function != nullptr && isFunctionTemplate(function) &&
+      Rose::AST::isDependentType(call->get_type())) {
+    CallArguments values;
+    for (SgExpression *argument : arguments->get_expressions())
+      values.emplace_back(argument);
+    const std::optional<CallSignature> signature =
+        signatureForArguments(function, values, names, nullptr);
+    if (signature)
+      call->set_expression_type(signature->result);
+  }
+  return call;
 }
 
 // The type of an integer literal is the first one that can represent it.

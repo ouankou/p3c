@@ -14,6 +14,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_array_typedefs.cpp
     rex_omp_lowering_base_members.cpp
     rex_omp_lowering_cancellation.c
+    rex_omp_lowering_called_templates.cpp
     rex_omp_lowering_casts.cpp
     rex_omp_lowering_clause_members.cpp
     rex_omp_lowering_clause_pointers.c
