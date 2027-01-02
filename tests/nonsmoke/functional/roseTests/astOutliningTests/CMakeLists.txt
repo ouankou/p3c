@@ -1400,8 +1400,12 @@ set(_unnamed_member_source rex_outliner_unnamed_member_invalid.cpp)
 set(_unnamed_member_flags -rose:outline:new_file)
 set(_unnamed_member_diagnostic
   "REX_OUTLINER_UNSUPPORTED[static-object]: ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_unnamed_class.h:7: 'get' belongs to one file only, so a function in a separate file can't use it")
+set(_namespace_declaration_source rex_outliner_namespace_declaration_invalid.cpp)
+set(_namespace_declaration_flags -rose:outline:temp_variable)
+set(_namespace_declaration_diagnostic
+  "REX_OUTLINER_UNSUPPORTED[namespace-declaration]: ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_namespace_declaration_invalid.cpp:7: 'count' is declared in a block but belongs to a namespace, and the outlined function doesn't")
 foreach(_case IN ITEMS header_class header_static header_excluded unnamed_class
-    unnamed_member)
+    unnamed_member namespace_declaration)
   add_test(
     NAME rex_outliner_${_case}_is_rejected
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
@@ -1437,6 +1441,31 @@ set_tests_properties(rex_outliner_header_address_is_reported
   PROPERTIES LABELS "rex;OUTLINER;AST")
 unset(_source_name)
 unset(_compiler)
+
+# Variables and functions of the file that blocks declare
+foreach(_ext IN ITEMS c cpp)
+  foreach(_mode IN ITEMS default enable_classic temp_variable parameter_wrapper
+      structure_wrapper)
+    set(_name rex_outliner_extern_declarations_${_ext}_${_mode})
+    set(_flags)
+    if(NOT _mode STREQUAL "default")
+      set(_flags -rose:outline:${_mode})
+    endif()
+    add_test(
+      NAME ${_name}
+      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+      COMMAND ${_rth}
+        TITLE="outline rex_outliner_extern_declarations.${_ext} [${_name}.passed]"
+        USE_SUBDIR=yes
+        CMD="$<TARGET_FILE:outline> ${_flags} ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_extern_declarations.${_ext} -o rex_declarations && ./rex_declarations"
+        ${_exit_status}
+        ${_name}.passed
+    )
+    set_tests_properties(${_name} PROPERTIES LABELS "rex;OUTLINER;AST")
+  endforeach()
+endforeach()
+unset(_name)
+unset(_flags)
 
 # Classic outlining on local C tests
 foreach(specimen IN LISTS OUTLINE_C_TESTS)

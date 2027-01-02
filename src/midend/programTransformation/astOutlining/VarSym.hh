@@ -36,6 +36,10 @@ ROSE_DLL_API
 void collectLocalVisibleVarSyms(const SgStatement *root,
                                 const SgStatement *target, VarSymSet_t &syms);
 
+//! Whether a declaration in a block, such as `extern int x;`, names a variable
+//! that is also declared in front of it, outside of all functions
+ROSE_DLL_API bool repeatsDeclarationOfFile(SgVariableDeclaration *declaration);
+
 //! Collect variable references using addresses for s
 ROSE_DLL_API void collectVarRefsUsingAddress(const SgStatement *s,
                                              std::set<SgVarRefExp *> &varSetB);

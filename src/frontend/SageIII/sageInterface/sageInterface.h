@@ -571,6 +571,12 @@ ROSE_DLL_API void copyAttributes(SgDeclarationStatement *from,
 //! Check if a declaration has an "extern" modifier
 ROSE_DLL_API bool isExtern(SgDeclarationStatement *stmt);
 
+//! Get the namespace or global scope to which a variable or function belongs
+//! that a block declares, as `extern int x;` does.  The symbol stays there when
+//! the declaration moves.  Null for other declarations.
+ROSE_DLL_API SgScopeStatement *
+getLocalExternScope(SgDeclarationStatement *declaration);
+
 //! Set a declaration as extern
 ROSE_DLL_API void setExtern(SgDeclarationStatement *stmt);
 

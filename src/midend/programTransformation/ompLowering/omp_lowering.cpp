@@ -9580,19 +9580,14 @@ static void transOmpVariablesWithContext(
       case V_SgVariableDeclaration: {
         // Reset the scopes on any SgInitializedName objects.
         SgVariableDeclaration *varDecl = isSgVariableDeclaration(declaration);
-        bool is_extern_decl =
-            varDecl->get_declarationModifier().get_storageModifier().isExtern();
+        if (SageInterface::getLocalExternScope(varDecl) != nullptr)
+          break;
         SgInitializedNamePtrList &l = varDecl->get_variables();
         for (SgInitializedNamePtrList::iterator i = l.begin(); i != l.end();
              i++) {
-          // This might be an issue for extern variable declaration that have a
-          // scope in a separate namespace of a static class member defined
-          // external to its class, etc. I don't want to worry about those cases
-          // right now.
-          if (!is_extern_decl && (*i)->get_scope() != bb1) {
-            (*i)->set_scope(bb1);
-          }
-          ROSE_ASSERT((*i)->get_scope() == bb1);
+          ROSE_ASSERT(!SageInterface::isExtern(varDecl) ||
+                      (*i)->get_scope() == bb1);
+          (*i)->set_scope(bb1);
         }
         break;
       }

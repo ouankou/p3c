@@ -1880,6 +1880,17 @@ static FuncDeclList_t insertFriendDecls(SgFunctionDeclaration *func,
   return friends;
 }
 
+// Do blocks of the function declare variables or functions of the file?
+static bool declaresNamesOfFile(SgFunctionDeclaration *function) {
+  const auto declarations = NodeQuery::querySubTree(function->get_definition(),
+                                                    V_SgDeclarationStatement);
+  return std::any_of(
+      declarations.begin(), declarations.end(), [](SgNode *declaration) {
+        return SageInterface::getLocalExternScope(
+                   isSgDeclarationStatement(declaration)) != nullptr;
+      });
+}
+
 // =====================================================================
 //! Insert func into the global scope of the target's original enclosing
 //! function, and insert the necessary declarations there.  Returns the
@@ -2076,6 +2087,11 @@ SgFunctionDeclaration *Outliner::insert(SgFunctionDeclaration *func,
   ROSE_ASSERT(func->get_definition()->get_body()->get_parent() ==
               func->get_definition());
   ROSE_ASSERT(func->get_firstNondefiningDeclaration() != NULL);
+
+  // `extern "C"` in front of a definition is also the linkage of what its
+  // blocks declare.  The prototype in front of it has it.
+  if (declaresNamesOfFile(func))
+    func->set_linkage("");
 
   return source_first_nondef;
 } // end Outliner::insert()

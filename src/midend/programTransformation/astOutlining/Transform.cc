@@ -68,15 +68,6 @@ static void assertFunctionSymbolPresent(SgScopeStatement *scope,
   ROSE_ASSERT(!"Missing function symbol for outlined function");
 }
 
-static bool isGlobalArray(const SgInitializedName *name) {
-  if (name == NULL || isSgGlobal(name->get_scope()) == NULL) {
-    return false;
-  }
-
-  return isSgArrayType(
-             name->get_type()->stripType(SgType::STRIP_TYPEDEF_TYPE)) != NULL;
-}
-
 static std::string extractIncludeKey(const std::string &text) {
   std::string trimmed = Rose::StringUtility::trim(text);
   if (trimmed.empty())
@@ -1523,15 +1514,11 @@ std::string Outliner::generatePackingStatements(
           wrapper_ref, buildIntVal(counter),
           SageInterface::getElementType(wrapper_ref->get_type()));
       SgVarRefExp *rhsvar = buildVarRefExp((*i)->get_declaration(), cur_scope);
-      SgExpression *value_to_pass =
-          isGlobalArray((*i)->get_declaration())
-              ? isSgExpression(rhsvar)
-              : buildAddressOfOp(
-                    rhsvar,
-                    SageBuilder::buildAddressOfResultType(rhsvar->get_type()),
-                    SgAddressOfOp::e_address_operand_object);
-      rhs = buildCastExp(value_to_pass, buildPointerType(buildVoidType()),
-                         SgCastExp::e_C_style_cast);
+      rhs = buildCastExp(
+          buildAddressOfOp(
+              rhsvar, SageBuilder::buildAddressOfResultType(rhsvar->get_type()),
+              SgAddressOfOp::e_address_operand_object),
+          buildPointerType(buildVoidType()), SgCastExp::e_C_style_cast);
 
       assignment = buildAssignStatement(lhs, rhs);
     }
