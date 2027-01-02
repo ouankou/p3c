@@ -114,10 +114,18 @@ SgValueExp *evaluatedConstant(SgNode *written);
 //! `::` ahead of them if it has to begin at the global scope.
 void writeWholeQualifier(SgNonrealRefExp *name, bool from_global_scope = false);
 
+//! Writes what the macros around \a expression stand for.  Their text doesn't
+//! fit any more if the expression changes.
+void expandMacrosAround(SgExpression *expression);
+
 //! Returns the nodes that the source under \a root consists of.  In addition to
 //! the nodes that a traversal visits, these are the original expressions of
 //! folded constants, the expressions in types and the written parameters.
 ROSE_DLL_API std::vector<SgNode *> writtenNodes(SgNode *root);
+
+//! Returns the function around a node that no other function contains, or null.
+//! Lambdas and local classes have functions inside of it.
+SgFunctionDeclaration *outermostFunction(SgNode *node);
 
 //! Returns the functions around the regions that no other function contains.
 std::vector<SgFunctionDefinition *>
