@@ -86,6 +86,31 @@ static SgDeclarationStatement *firstNamedDeclaration(SgType *type) {
   return declaration;
 }
 
+static SgType *typeOfClass(const SgScopeStatement *scope) {
+  auto *record = isSgClassDefinition(scope);
+  return record != nullptr ? record->get_declaration()->get_type() : nullptr;
+}
+
+SgType *ASTtools::classAround(SgType *type) {
+  auto *named = isSgNamedType(type);
+  SgDeclarationStatement *declaration =
+      named != nullptr ? named->get_declaration() : nullptr;
+  if (auto *name = isSgNonrealDecl(declaration))
+    declaration = name->get_templateDeclaration();
+  return declaration != nullptr ? typeOfClass(declaration->get_scope())
+                                : nullptr;
+}
+
+// What a dependent name is a member of, if it has a qualifier
+static SgType *qualifierOf(SgType *type) {
+  auto *named = isSgNonrealType(type);
+  if (named == nullptr)
+    return nullptr;
+  auto *qualifier = isSgNonrealDecl(SageBuilder::getDeclarationScopeOwner(
+      isSgDeclarationScope(named->get_declaration()->get_scope())));
+  return qualifier != nullptr ? qualifier->get_type() : nullptr;
+}
+
 SgFunctionDeclaration *ASTtools::functionOwningHiddenNamedType(SgType *type) {
   SgType *base = type != NULL ? type->findBaseType() : NULL;
   SgDeclarationStatement *declaration = firstNamedDeclaration(base);
@@ -165,13 +190,8 @@ private:
 
 std::vector<SgTemplateArgument *> ASTtools::templateArgumentsOf(SgType *type) {
   auto *named = isSgNamedType(type);
-  SgDeclarationStatement *declaration =
-      named != nullptr ? named->get_declaration() : nullptr;
-  if (auto *instance = isSgTemplateInstantiationDecl(declaration))
-    return instance->get_templateArguments();
-  if (auto *use = isSgNonrealDecl(declaration))
-    return use->get_tpl_args();
-  return {};
+  return allTemplateArguments(named != nullptr ? named->get_declaration()
+                                               : nullptr);
 }
 
 std::vector<SgExpression *> ASTtools::expressionsOf(SgType *type) {
@@ -205,6 +225,10 @@ public:
       return true;
     if (auto *instance = isSgTemplateInstantiationDecl(declaration))
       if (matches(instance->get_templateDeclaration()))
+        return true;
+    // The name of a member begins with the name of its class.
+    for (SgType *owner : {qualifierOf(type), ASTtools::classAround(type)})
+      if (owner != nullptr && isInType(owner))
         return true;
     if (auto *parameter = isSgTemplateType(type);
         with_dependent_names && parameter != nullptr &&
@@ -247,10 +271,12 @@ private:
   bool isInExpression(SgExpression *expression) {
     for (SgNode *node : ASTtools::writtenNodes(expression)) {
       SgDeclarationStatement *declaration = nullptr;
-      if (auto *variable = isSgVarRefExp(node))
-        declaration = isSgVariableDeclaration(
-            variable->get_symbol()->get_declaration()->get_declaration());
-      else if (auto *enumerator = isSgEnumVal(node))
+      const SgScopeStatement *scope = nullptr;
+      if (auto *variable = isSgVarRefExp(node)) {
+        SgInitializedName *name = variable->get_symbol()->get_declaration();
+        declaration = isSgVariableDeclaration(name->get_declaration());
+        scope = name->get_scope();
+      } else if (auto *enumerator = isSgEnumVal(node))
         declaration = enumerator->get_declaration();
       else if (auto *function = isSgFunctionRefExp(node))
         declaration = function->get_symbol()->get_declaration();
@@ -260,6 +286,11 @@ private:
                name != nullptr && with_dependent_names)
         declaration = name->get_symbol()->get_declaration();
       if (declaration != nullptr && matches(declaration))
+        return true;
+      if (scope == nullptr && declaration != nullptr)
+        scope = declaration->get_scope();
+      if (SgType *owner = typeOfClass(scope);
+          owner != nullptr && isInType(owner))
         return true;
       for (const auto &member : node->returnDataMemberPointers())
         if (auto *type = isSgType(member.first))

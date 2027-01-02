@@ -1222,23 +1222,110 @@ static bool isDeclaredAround(SgType *type, SgBasicBlock *region) {
 // Does a type name such a class or enumeration in a bound or an argument, like
 // `T[count]` or `vector<Local>`?
 static bool namesTypeAround(SgType *type, SgBasicBlock *region) {
-  for (SgExpression *expression : ASTtools::expressionsOf(type))
-    for (SgNode *node : ASTtools::writtenNodes(expression))
-      if (SgType *owner = typeOfOwner(node);
-          owner != nullptr && isDeclaredAround(owner, region))
+  auto is_or_names = [region](SgType *used) {
+    const auto parts = used->getInternalTypes();
+    return std::any_of(parts.begin(), parts.end(), [region](SgType *part) {
+      return isDeclaredAround(part, region) || namesTypeAround(part, region);
+    });
+  };
+  for (SgExpression *expression : ASTtools::expressionsOf(type)) {
+    const std::vector<SgNode *> nodes = ASTtools::writtenNodes(expression);
+    // Around the region, its variables aren't known.
+    if (std::any_of(nodes.begin(), nodes.end(), [region](SgNode *node) {
+          auto *use = isSgVarRefExp(node);
+          return use != nullptr &&
+                 SageInterface::isAncestor(
+                     region, use->get_symbol()->get_declaration());
+        }))
+      continue;
+    for (SgNode *node : nodes) {
+      SgType *owner = typeOfOwner(node);
+      if (owner != nullptr && is_or_names(owner))
         return true;
-  for (SgTemplateArgument *argument : ASTtools::templateArgumentsOf(type))
-    if (argument->get_type() != nullptr)
-      for (SgType *part : argument->get_type()->getInternalTypes())
-        if (isDeclaredAround(part, region) || namesTypeAround(part, region))
+      for (const auto &member : node->returnDataMemberPointers())
+        if (auto *used = isSgType(member.first);
+            used != nullptr && used != node->get_parent() && is_or_names(used))
           return true;
-  return false;
+    }
+  }
+  for (SgTemplateArgument *argument : ASTtools::templateArgumentsOf(type))
+    if (argument->get_type() != nullptr && is_or_names(argument->get_type()))
+      return true;
+  SgType *owner = ASTtools::classAround(type);
+  return owner != nullptr && is_or_names(owner);
+}
+
+// The type that a name stands for, if it doesn't depend on a parameter
+static SgType *namedType(SgType *type) {
+  auto *name = isSgNonrealType(type);
+  SgDeclarationStatement *target =
+      name != nullptr
+          ? isSgNonrealDecl(name->get_declaration())->get_templateDeclaration()
+          : nullptr;
+  if (isSgTemplateClassDeclaration(target) != nullptr ||
+      isSgTemplateTypedefDeclaration(target) != nullptr)
+    return type;
+  if (auto *record = isSgClassDeclaration(target))
+    return record->get_type();
+  if (auto *alias = isSgTypedefDeclaration(target))
+    return alias->get_type();
+  if (auto *enumeration = isSgEnumDeclaration(target))
+    return enumeration->get_type();
+  return type;
+}
+
+// Does a type name something that the region declares?
+static bool namesTypeInside(SgType *type, SgBasicBlock *region) {
+  return ASTtools::namesDeclaration(
+      type, [region](SgDeclarationStatement *declaration) {
+        return SageInterface::isAncestor(region, declaration);
+      });
+}
+
+// The names of templates that a class or a lambda of the region uses move away
+// with it.  A call can only write the value of a bound that has such a name.
+//   struct { int a[count<Local>]; }  ->  outlined<int[8]>()
+static void evaluateArrayBounds(SgType *type, SgBasicBlock *region,
+                                SgCopyHelp &type_bindings) {
+  auto *array = isSgArrayType(type);
+  if (array == nullptr || type_bindings.get_copiedNodeMap().count(array) != 0)
+    return;
+  bool is_replaced = false;
+  for (SgType *part : array->get_base_type()->getInternalTypes()) {
+    evaluateArrayBounds(part, region, type_bindings);
+    is_replaced |= type_bindings.get_copiedNodeMap().count(part) != 0;
+  }
+  SgExpression *bound = array->get_index();
+  auto *value = isSgValueExp(bound);
+  if (value != nullptr && value->get_originalExpressionTree() != nullptr) {
+    const std::vector<SgNode *> nodes =
+        ASTtools::writtenNodes(value->get_originalExpressionTree());
+    if (std::any_of(nodes.begin(), nodes.end(), [region](SgNode *node) {
+          auto *name = isSgNonrealRefExp(node);
+          return name != nullptr &&
+                 SageInterface::isAncestor(
+                     region, name->get_symbol()->get_declaration());
+        })) {
+      bound = SageBuilder::buildUnsignedLongVal(
+          SageInterface::getIntegerConstantValue(value));
+      is_replaced = true;
+    }
+  }
+  if (is_replaced)
+    type_bindings.insertCopiedNodePair(
+        array, SageBuilder::buildArrayType(
+                   SageInterface::materializeTypeWithCopyMap(
+                       array->get_base_type(), type_bindings),
+                   bound != array->get_index() || bound == nullptr
+                       ? bound
+                       : copyExpression(bound)));
 }
 
 Outliner::OutlinedLocalTypeTemplatePlan
 Outliner::planTypeParameters(SgBasicBlock *region,
                              const ASTtools::VarSymSet_t &symbols,
                              const ASTtools::VarSymSet_t *by_address) {
+  forgetWrittenNames(region);
   OutlinedLocalTypeTemplatePlan plan;
   if (!SageInterface::is_Cxx_language())
     return plan;
@@ -1270,9 +1357,29 @@ Outliner::planTypeParameters(SgBasicBlock *region,
       [&](SgType *argument,
           SgFunctionDeclaration *owner) -> OutlinedLocalTypeTemplateEntry & {
     const auto known = std::find_if(
-        plan.entries.begin(), plan.entries.end(),
-        [&](const auto &entry) { return entry.argument == argument; });
+        plan.entries.begin(), plan.entries.end(), [&](const auto &entry) {
+          return namedType(entry.argument) == namedType(argument);
+        });
     return known != plan.entries.end() ? *known : add(argument, owner);
+  };
+
+  std::set<SgType *> known;
+  // Gives a type that names one of the function around a parameter.
+  auto add_type = [&](SgType *type) {
+    if (namesTypeInside(type, region))
+      return;
+    SgType *instance = namedType(type);
+    // Only the source can name an instance for a type without a name.
+    SgType *argument = canBeWritten(instance) ? instance : type;
+    if (argument == instance && !canBeWritten(instance))
+      return;
+    OutlinedLocalTypeTemplateEntry &entry = entry_of(argument, function);
+    for (SgType *part : {type, instance})
+      if (std::find(entry.types.begin(), entry.types.end(), part) ==
+          entry.types.end()) {
+        entry.types.push_back(part);
+        known.insert(part);
+      }
   };
 
   std::map<const SgInitializedName *, size_t> typeof_entries;
@@ -1304,8 +1411,14 @@ Outliner::planTypeParameters(SgBasicBlock *region,
             [region](SgType *part) { return namesTypeAround(part, region); }) &&
         !(is_copied && (ASTtools::namesUndeclaredInFront(type, region) ||
                         classWithHiddenType(type) != nullptr ||
-                        isForwardingReference(type))))
+                        isForwardingReference(type)))) {
+      // `box<sizeof(Local)>` names a type of the function only in the source.
+      if (SgType *written = exactCapturedVariableSourceType(variable))
+        for (SgType *part : written->getInternalTypes())
+          if (namesTypeAround(part, region))
+            add_type(part);
       continue;
+    }
     // Only `typeof(x)` is the type of what x refers to in every instance.
     if (has_name && canBeWritten(type) &&
         !(is_copied && isForwardingReference(type))) {
@@ -1322,11 +1435,13 @@ Outliner::planTypeParameters(SgBasicBlock *region,
     typeof_entries[variable] = entry.template_parameter_index - first;
   }
 
-  std::set<SgType *> known;
   for (SgNode *node : ASTtools::writtenNodes(region)) {
     if (SgType *type = typeOfOwner(node);
         type != nullptr && !isPartOfType(node) &&
-        isDeclaredAround(type, region) && known.insert(type).second) {
+        (isDeclaredAround(type, region) ||
+         (namesTypeAround(type, region) && !namesTypeInside(type, region) &&
+          canBeWritten(type))) &&
+        known.insert(type).second) {
       // An enumeration without a name is the type of its enumerators.
       auto *enumerator = isSgEnumVal(node);
       (canBeWritten(type) || enumerator == nullptr
@@ -1336,6 +1451,9 @@ Outliner::planTypeParameters(SgBasicBlock *region,
                  function))
           .types.push_back(type);
     }
+    // The type of a name isn't one that the source writes.
+    if (isSgNonrealDecl(node))
+      continue;
     for (const auto &member : node->returnDataMemberPointers()) {
       auto *type = isSgType(member.first);
       if (type == nullptr)
@@ -1346,7 +1464,7 @@ Outliner::planTypeParameters(SgBasicBlock *region,
         if ((is_around && !canBeWritten(part)) || !known.insert(part).second)
           continue;
         if (is_around || namesTypeAround(part, region)) {
-          entry_of(part, function).types.push_back(part);
+          add_type(part);
           continue;
         }
         if (!isBoundToFunction(part, region))
@@ -1367,6 +1485,13 @@ Outliner::planTypeParameters(SgBasicBlock *region,
         add(part, function).types.push_back(part);
       }
     }
+  }
+  SgTreeCopy evaluated;
+  for (OutlinedLocalTypeTemplateEntry &entry : plan.entries) {
+    for (SgType *part : entry.argument->getInternalTypes())
+      evaluateArrayBounds(part, region, evaluated);
+    entry.argument =
+        SageInterface::materializeTypeWithCopyMap(entry.argument, evaluated);
   }
   return plan;
 }
@@ -1534,8 +1659,14 @@ static void prepareLocalTypedefAliases(SgFunctionDeclaration *func,
     DeducedTypes deduced;
     collectDeducedTypes(parts, source_body, known, deduced);
     bindDeducedTypes(deduced, type_bindings);
-    for (SgType *part : parts)
+    for (SgType *part : parts) {
       copyArrayBounds(part, type_bindings);
+      // A name has the same parameter as what it stands for.
+      const auto &bound = type_bindings.get_copiedNodeMap();
+      if (const auto found = bound.find(namedType(part));
+          found != bound.end() && bound.count(part) == 0)
+        bindType(part, isSgType(found->second), type_bindings);
+    }
     SgTypedefDeclaration *alias = SageBuilder::buildTypedefDeclaration(
         SageBuilder::typedef_declaration_ownership::sourceLexical(),
         typedef_decl->get_typedef_type(), name,
@@ -3910,6 +4041,35 @@ static void variableHandling(
                type_bindings);
 }
 
+// Does a template parameter replace a type that the declarator writes?
+static bool replacesDeclarator(SgType *type, const SgCopyHelp &bindings) {
+  const auto &types = bindings.get_copiedNodeMap();
+  while (type != nullptr) {
+    SgType *part = nullptr;
+    if (auto *modified = isSgModifierType(type)) {
+      type = modified->get_base_type();
+      continue;
+    }
+    if (auto *pointer = isSgPointerType(type))
+      part = pointer->get_base_type();
+    else if (auto *reference = isSgReferenceType(type))
+      part = reference->get_base_type();
+    else if (auto *reference = isSgRvalueReferenceType(type))
+      part = reference->get_base_type();
+    else if (auto *array = isSgArrayType(type))
+      part = array->get_base_type();
+    else if (auto *function = isSgFunctionType(type))
+      part = function->get_return_type();
+    if (part == nullptr)
+      return false;
+    const auto found = types.find(type);
+    if (found != types.end() && isSgTemplateType(found->second) != nullptr)
+      return true;
+    type = part;
+  }
+  return false;
+}
+
 class OutliningTypeEdgeProjector : public SimpleReferenceToPointerHandler {
 public:
   explicit OutliningTypeEdgeProjector(SgCopyHelp &type_bindings)
@@ -3943,18 +4103,37 @@ static void renameReturnType(SgFunctionDeclaration *function) {
 void Outliner::projectTypes(SgNode *root, SgCopyHelp &bindings) {
   OutliningTypeEdgeProjector project(bindings);
   const auto &types = bindings.get_copiedNodeMap();
-  auto is_replaced = [&types](SgTypedefDeclaration *alias) {
-    const auto found =
-        alias != nullptr ? types.find(alias->get_type()) : types.end();
+  auto is_replaced = [&types](SgType *type) {
+    const auto found = types.find(type);
     return found != types.end() && found->second != found->first;
   };
+  auto stays = [&](SgNode *node) {
+    // The declaration of a type that is replaced
+    if (auto *alias = isSgTypedefDeclaration(node))
+      return is_replaced(alias->get_type());
+    if (auto *name = isSgNonrealDecl(node))
+      return is_replaced(name->get_type());
+    // A pointer to a function that the source selects
+    auto *conversion = isSgCastExp(node);
+    return conversion != nullptr &&
+           conversion->get_semantic_conversion_kind() ==
+               SgCastExp::e_semantic_conversion_FunctionToPointerDecay &&
+           (isSgFunctionRefExp(conversion->get_operand()) != nullptr ||
+            isSgTemplateFunctionRefExp(conversion->get_operand()) != nullptr);
+  };
   for (SgNode *node : RoseAst(root)) {
-    // The declaration of a type that is replaced stays as it is.
-    if (isSgType(node) == nullptr &&
-        !is_replaced(isSgTypedefDeclaration(node))) {
+    if (isSgType(node) == nullptr && !stays(node)) {
       auto *variable = isSgInitializedName(node);
       SgType *type = variable != nullptr ? variable->get_type() : nullptr;
+      // Only what the source writes has the name of a type in an array's bound.
+      const bool is_bound_written =
+          variable != nullptr && !replacesDeclarator(type, bindings) &&
+          replacesDeclarator(variable->get_cxx_source_type(), bindings);
       node->processDataMemberReferenceToPointers(&project);
+      if (is_bound_written) {
+        variable->set_type(variable->get_cxx_source_type());
+        variable->set_cxx_source_type(nullptr);
+      }
       if (type != nullptr && variable->get_type() != type) {
         type = SageInterface::typeForNewOwner(variable->get_type());
         variable->set_type(type);
@@ -3972,6 +4151,36 @@ void Outliner::projectTypes(SgNode *root, SgCopyHelp &bindings) {
     if (SgFunctionParameterList *parameters = ASTtools::writtenParameters(node))
       projectTypes(parameters, bindings);
   }
+}
+
+// Such a declaration doesn't share its type with others any more.
+//   int values[sizeof(Local)], size;  ->  T values; int size;
+static void separateReplacedTypes(SgBasicBlock *region,
+                                  const SgCopyHelp &bindings) {
+  std::vector<SgDeclarationStatement *> declarations;
+  for (SgNode *node : RoseAst(region)) {
+    auto *group = isSgDeclarationGroupStatement(node);
+    if (group == nullptr)
+      continue;
+    for (SgDeclarationStatement *member : group->get_declarations()) {
+      auto *declaration = isSgVariableDeclaration(member);
+      auto *alias = isSgTypedefDeclaration(member);
+      SgInitializedName *variable = declaration != nullptr
+                                        ? declaration->get_variables().front()
+                                        : nullptr;
+      if (variable != nullptr
+              ? replacesDeclarator(variable->get_type(), bindings) ||
+                    replacesDeclarator(variable->get_cxx_source_type(),
+                                       bindings)
+              : alias != nullptr &&
+                    replacesDeclarator(alias->get_base_type(), bindings)) {
+        declarations.push_back(member);
+        break;
+      }
+    }
+  }
+  for (SgDeclarationStatement *declaration : declarations)
+    ASTtools::separateDeclaration(declaration);
 }
 
 // A type can stand for the way in which the source names a declaration.
@@ -4056,10 +4265,57 @@ public:
   }
 };
 
-static SgNonrealDecl *memberOf(SgNonrealDecl *owner, const SgName &name) {
-  return isSgNonrealDecl(SageBuilder::buildSemanticNonrealType(
-                             name, owner->get_nonreal_decl_scope(), nullptr)
-                             ->get_declaration());
+static SgNonrealDecl *memberOf(SgNonrealDecl *owner, const SgName &name,
+                               SgDeclarationStatement *target = nullptr) {
+  return isSgNonrealDecl(
+      SageBuilder::buildSemanticNonrealType(
+          name, owner->get_nonreal_decl_scope(), nullptr, target)
+          ->get_declaration());
+}
+
+// Names an instance for local types of both the region and the function around
+// it, such as `std::pair<Inner, Outer>`, or a member of it. Only the region
+// knows `Inner`, and only a parameter stands for `Outer` there.
+static SgType *nameMixedType(SgType *type, SgBasicBlock *region,
+                             SgCopyHelp &type_bindings) {
+  const auto &bound = type_bindings.get_copiedNodeMap();
+  if (const auto found = bound.find(type); found != bound.end())
+    return isSgType(found->second);
+  auto *named = isSgNamedType(type);
+  if (named == nullptr || !Outliner::canBeWritten(type) ||
+      !namesTypeAround(type, region) || !namesTypeInside(type, region))
+    return nullptr;
+  SgDeclarationStatement *declaration = named->get_declaration();
+  SgNonrealDecl *result = nullptr;
+  if (auto *instance = isSgTemplateInstantiationDecl(declaration)) {
+    SgTemplateArgumentPtrList arguments;
+    for (const SgTemplateArgument *argument :
+         instance->get_semanticTemplateArguments()) {
+      if (argument->get_type() != nullptr)
+        for (SgType *part : argument->get_type()->getInternalTypes())
+          nameMixedType(part, region, type_bindings);
+      SgTemplateArgument *copy = SageInterface::deepCopy(argument);
+      SageInterface::removeSourcePositions(copy);
+      copy->set_explicitlySpecified(true);
+      Outliner::projectTypes(copy, type_bindings);
+      arguments.push_back(copy);
+    }
+    SgTemplateClassDeclaration *source = instance->get_templateDeclaration();
+    result = isSgNonrealDecl(
+        SageBuilder::buildSemanticNonrealType(
+            source->get_templateName(), source->get_scope(), &arguments, source)
+            ->get_declaration());
+  } else if (auto *record = isSgClassDefinition(declaration->get_scope())) {
+    SgType *owner = nameMixedType(record->get_declaration()->get_type(), region,
+                                  type_bindings);
+    if (auto *name = isSgNonrealType(owner))
+      result = memberOf(isSgNonrealDecl(name->get_declaration()),
+                        named->get_name(), declaration);
+  }
+  if (result == nullptr)
+    return nullptr;
+  bindType(type, result->get_type(), type_bindings);
+  return result->get_type();
 }
 
 // Replaces the use of a member or an enumerator by a dependent name.
@@ -4092,6 +4348,178 @@ static void replaceByName(SgExpression *use, SgNonrealDecl *member) {
       argument->set_type(name->get_type());
   }
   ASTtools::writeWholeQualifier(name);
+}
+
+// Names a template with its written arguments, but not the instance that the
+// source uses.
+static void forgetInstance(SgNonrealRefExp *name, SgScopeStatement *scope,
+                           bool with_keyword) {
+  const SgNonrealDecl *known = name->get_symbol()->get_declaration();
+  SgTemplateArgumentPtrList arguments;
+  for (SgTemplateArgument *argument : name->get_templateArguments()) {
+    SgTemplateArgument *copy = SageInterface::deepCopy(argument);
+    SageInterface::removeSourcePositions(copy);
+    arguments.push_back(copy);
+  }
+  // Which function template is meant depends on the arguments.
+  SgTemplateVariableDeclaration *variable =
+      name->get_resolved_variable_declaration();
+  SgDeclarationStatement *target =
+      variable != nullptr
+          ? static_cast<SgDeclarationStatement *>(
+                SageInterface::requireCanonicalVariableTemplatePrimary(
+                    variable, "outlined template reference"))
+          : SageBuilder::buildSemanticNonrealType(known->get_name(), scope,
+                                                  nullptr)
+                ->get_declaration();
+  auto *use = isSgNonrealDecl(SageBuilder::buildSemanticNonrealType(
+                                  known->get_name(), scope, &arguments, target)
+                                  ->get_declaration());
+  use->set_has_template_keyword(with_keyword);
+  name->set_symbol(isSgNonrealSymbol(use->get_symbol_from_symbol_table()));
+  if (name->get_resolved_function_declaration() != nullptr)
+    name->set_semantic_role(SgNonrealRefExp::e_dependent_callable);
+  name->set_resolved_function_declaration(nullptr);
+  name->set_resolved_variable_declaration(nullptr);
+  name->set_is_non_odr_use(false);
+}
+
+// With the parameters of the outlined function among its arguments or in the
+// type of its object, a name stands for another instance in each instance of
+// the function.
+static void forgetDependentInstances(SgBasicBlock *region) {
+  for (SgNode *node : ASTtools::writtenNodes(region)) {
+    auto *name = isSgNonrealRefExp(node);
+    if (name == nullptr ||
+        (name->get_resolved_function_declaration() == nullptr &&
+         name->get_resolved_variable_declaration() == nullptr))
+      continue;
+    auto *access = isSgBinaryOp(name->get_parent());
+    const bool has_object =
+        (isSgDotExp(access) != nullptr || isSgArrowExp(access) != nullptr) &&
+        access->get_rhs_operand() == name;
+    const bool has_dependent_object =
+        has_object &&
+        Rose::AST::isDependentType(access->get_lhs_operand()->get_type());
+    // `std::get<0>(tuple)`
+    auto *conversion = isSgCastExp(name->get_parent());
+    const SgTemplateArgumentPtrList &arguments = name->get_templateArguments();
+    if (has_dependent_object ||
+        (conversion != nullptr &&
+         Rose::AST::isDependentType(conversion->get_type())) ||
+        std::any_of(arguments.begin(), arguments.end(),
+                    Rose::AST::isDependentArgument))
+      forgetInstance(name, name->get_symbol()->get_declaration()->get_scope(),
+                     has_dependent_object);
+  }
+}
+
+// Is this the conversion of a function to a pointer whose function isn't known?
+static bool isUnknownDecay(SgNode *node) {
+  auto *conversion = isSgCastExp(node);
+  if (conversion == nullptr ||
+      conversion->get_semantic_conversion_kind() !=
+          SgCastExp::e_semantic_conversion_FunctionToPointerDecay)
+    return false;
+  auto *name = isSgNonrealRefExp(conversion->get_operand());
+  return name != nullptr &&
+         name->get_resolved_function_declaration() == nullptr;
+}
+
+// Does a constructor convert a value to a type that depends on a parameter?
+static bool isUnknownConstruction(SgNode *node) {
+  auto *constructor = isSgConstructorInitializer(node);
+  if (constructor == nullptr || constructor->get_need_name() ||
+      !Rose::AST::isDependentType(constructor->get_expression_type()))
+    return false;
+  // Here, the type is written in front of the arguments or is deduced.
+  SgNode *user = constructor->get_parent();
+  auto *cast = isSgCastExp(user);
+  return isSgInitializedName(user) == nullptr && isSgNewExp(user) == nullptr &&
+         isSgLambdaCapture(user) == nullptr &&
+         (cast == nullptr ||
+          cast->get_cast_type() != SgCastExp::e_functional_cast);
+}
+
+// The source doesn't write the default constructor of a variable, and it isn't
+// known if the type depends on a parameter.
+static bool hasUnknownDefault(SgNode *node) {
+  auto *variable = isSgInitializedName(node);
+  auto *constructor = isSgConstructorInitializer(
+      variable != nullptr ? variable->get_initializer() : nullptr);
+  return constructor != nullptr &&
+         constructor->get_args()->get_expressions().empty() &&
+         !constructor->get_need_name() &&
+         !constructor->get_is_braced_initialized() &&
+         !constructor->get_need_parenthesis_after_name() &&
+         Rose::AST::isDependentType(variable->get_type());
+}
+
+// Which classes are between a class and its base depends on the parameter, too.
+static bool isUnknownBaseConversion(SgNode *node) {
+  auto *cast = isSgCastExp(node);
+  return cast != nullptr && !cast->get_conversion_base_path().empty() &&
+         (Rose::AST::isDependentType(cast->get_type()) ||
+          Rose::AST::isDependentType(cast->get_operand()->get_type()));
+}
+
+static void replaceByOperand(SgCastExp *cast) {
+  SgExpression *operand = cast->get_operand();
+  SgExpression *placeholder = SageBuilder::buildNullExpression(
+      SgNullExpression::e_null_expression_syntactic_absence);
+  cast->set_operand(placeholder);
+  placeholder->set_parent(cast);
+  operand->set_parent(nullptr);
+  SageInterface::replaceExpression(cast, operand);
+}
+
+static void replaceByArguments(SgConstructorInitializer *constructor) {
+  SgExprListExp *arguments = constructor->get_args();
+  SgExpression *result = nullptr;
+  if (constructor->get_is_braced_initialized()) {
+    SgExprListExp *placeholder = SageBuilder::buildExprListExp();
+    constructor->set_args(placeholder);
+    placeholder->set_parent(constructor);
+    arguments->set_parent(nullptr);
+    result = SageBuilder::buildAggregateInitializer(
+        arguments, constructor->get_expression_type(),
+        SgAggregateInitializer::e_aggregate_initializer_source_braced);
+  } else {
+    SgExpressionPtrList &values = arguments->get_expressions();
+    ROSE_ASSERT(!values.empty());
+    result = values.front();
+    values.erase(values.begin());
+    result->set_parent(nullptr);
+  }
+  SageInterface::replaceExpression(constructor, result);
+}
+
+// Like in the source of a template, what converts a value or a function isn't
+// known if it depends on a parameter.
+static void forgetConversions(SgBasicBlock *region) {
+  std::vector<SgNode *> conversions;
+  for (SgNode *node : ASTtools::writtenNodes(region))
+    if (isUnknownDecay(node) || isUnknownBaseConversion(node) ||
+        hasUnknownDefault(node) || isUnknownConstruction(node))
+      conversions.push_back(node);
+  // Those inside of others come first.
+  for (auto next = conversions.rbegin(); next != conversions.rend(); ++next) {
+    if (auto *variable = isSgInitializedName(*next)) {
+      SgInitializer *constructor = variable->get_initializer();
+      variable->set_initializer(nullptr);
+      constructor->set_parent(nullptr);
+      SageInterface::discardAST(constructor);
+    } else if (auto *constructor = isSgConstructorInitializer(*next)) {
+      replaceByArguments(constructor);
+    } else if (auto *cast = isSgCastExp(*next);
+               cast->get_cast_type() == SgCastExp::e_implicit_cast) {
+      replaceByOperand(cast);
+    } else {
+      cast->set_conversion_base_path({});
+      cast->set_semantic_conversion_kind(
+          SgCastExp::e_semantic_conversion_Dependent);
+    }
+  }
 }
 
 // Writes a constant by its value if its source has one of these names, which
@@ -4170,6 +4598,12 @@ nameMembersOfParameters(SgBasicBlock *region, SgFunctionDeclaration *function,
     if (found == qualifiers.end())
       continue;
     auto *dependent = isSgNonrealRefExp(node);
+    if (dependent != nullptr &&
+        dependent->get_explicit_template_argument_list()) {
+      forgetInstance(dependent, found->second->get_nonreal_decl_scope(), true);
+      ASTtools::writeWholeQualifier(dependent);
+      continue;
+    }
     const SgName name =
         dependent != nullptr
             ? dependent->get_symbol()->get_declaration()->get_name()
@@ -4277,8 +4711,7 @@ void Outliner::forgetWrittenNames(SgNode *root) {
         alias->set_declaration(named->get_declaration());
     }
     if (auto *function = isSgFunctionDeclaration(node);
-        function != nullptr &&
-        canBeWritten(function->get_orig_return_type())) {
+        function != nullptr && canBeWritten(function->get_orig_return_type())) {
       function->set_source_return_type_qualification_present(false);
       function->set_source_return_type_global_qualification(false);
       function->get_source_return_type_qualification_tokens().clear();
@@ -4355,7 +4788,6 @@ SgFunctionDeclaration *Outliner::generateFunction(
   ROSE_ASSERT(s && scope);
   ROSE_ASSERT(isValidOutliningScope(scope));
 
-  Outliner::forgetWrittenNames(s);
   nameTemplateMembers(s);
 
   SgName func_name(func_name_str);
@@ -4415,7 +4847,9 @@ SgFunctionDeclaration *Outliner::generateFunction(
   for (const OutlinedLocalTypeTemplateEntry &entry :
        local_type_template_plan.entries)
     for (SgType *type : entry.types)
-      type_bindings.insertCopiedNodePair(type, entry.defining_parameter_type);
+      bindType(type, entry.defining_parameter_type, type_bindings);
+  for (SgType *type : collectUsedTypes(s, syms))
+    nameMixedType(type, s, type_bindings);
   bindMemberTypes(s, syms, type_bindings);
   prepareLocalTypedefAliases(func, s, syms, type_bindings);
   for (const auto &[type, written] : parameter_plan.types_in_signature)
@@ -4437,7 +4871,10 @@ SgFunctionDeclaration *Outliner::generateFunction(
   SgStatement *type_dependency_tail = func_body->get_statements().empty()
                                           ? nullptr
                                           : func_body->get_statements().back();
+  separateReplacedTypes(s, type_bindings);
   Outliner::projectTypes(s, type_bindings);
+  forgetDependentInstances(s);
+  forgetConversions(s);
   const SgStatementPtrList moved_statements = s->get_statements();
   AttachedPreprocessingInfoType moved_inside_preprocessing;
   SageInterface::cutPreprocessingInfo(s, PreprocessingInfo::inside,
