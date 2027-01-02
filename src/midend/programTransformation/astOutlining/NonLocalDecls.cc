@@ -9,10 +9,37 @@
 #include <algorithm>
 #include <set>
 
+#include "ASTtools.hh"
+#include "Outliner.hh"
 #include "Preprocess.hh"
 #include "sageBuilder.h"
 
 using Ownership = SageBuilder::function_declaration_ownership;
+
+static void copyDefaultArguments(SgFunctionDeclaration *source,
+                                 SgFunctionDeclaration *target) {
+  const SgFunctionParameterList *list = ASTtools::writtenParameters(source);
+  if (list == nullptr)
+    list = source->get_parameterList();
+  const auto &written = list->get_args();
+  if (std::none_of(written.begin(), written.end(), [](const auto *parameter) {
+        return parameter->get_initializer() != nullptr;
+      }))
+    return;
+  // Variables are replaced in the block, and not in the written signature.
+  Outliner::forgetWrittenSignature(target);
+  const auto &parameters = target->get_parameterList()->get_args();
+  ROSE_ASSERT(written.size() == parameters.size());
+  for (size_t i = 0; i < written.size(); ++i) {
+    if (written[i]->get_initializer() == nullptr ||
+        parameters[i]->get_initializer() != nullptr)
+      continue;
+    auto *value = isSgInitializer(
+        SageInterface::copyExpression(written[i]->get_initializer()));
+    parameters[i]->set_initializer(value);
+    value->set_parent(parameters[i]);
+  }
+}
 
 // Declares a function of another block again, with its default arguments. A
 // function whose scope is that block doesn't exist outside of it, so it gets a
@@ -26,18 +53,7 @@ static void redeclare(SgFunctionDeclaration *prototype,
     declaration = SageBuilder::buildNondefiningFunctionDeclaration(
         Ownership::sourceLexicalRedeclarationIn(block, function), function,
         function->get_scope());
-    const auto &written = prototype->get_parameterList()->get_args();
-    const auto &parameters = declaration->get_parameterList()->get_args();
-    ROSE_ASSERT(written.size() == parameters.size());
-    for (size_t i = 0; i < written.size(); ++i) {
-      if (written[i]->get_initializer() == nullptr ||
-          parameters[i]->get_initializer() != nullptr)
-        continue;
-      auto *value = isSgInitializer(
-          SageInterface::copyExpression(written[i]->get_initializer()));
-      parameters[i]->set_initializer(value);
-      value->set_parent(parameters[i]);
-    }
+    copyDefaultArguments(prototype, declaration);
   } else {
     declaration = SageBuilder::buildNondefiningFunctionDeclaration(
         Ownership::sourceLexicalIn(block), function->get_name(),

@@ -2260,6 +2260,11 @@ ROSE_DLL_API void checkSgNodePointers();
 ROSE_DLL_API void moveStatementsBetweenBlocks(SgBasicBlock *sourceBlock,
                                               SgBasicBlock *targetBlock);
 
+//! Let the parameters of the prototypes in a block's types, as in
+//! `int (*f)(int n)`, belong to another scope
+ROSE_DLL_API void movePrototypeScopes(SgScopeStatement *sourceBlock,
+                                      SgScopeStatement *targetBlock);
+
 //! Move statements between C++ namespace's definitions
 ROSE_DLL_API void
 moveStatementsBetweenBlocks(SgNamespaceDefinitionStatement *sourceBlock,

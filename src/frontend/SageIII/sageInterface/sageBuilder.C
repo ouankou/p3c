@@ -6000,10 +6000,7 @@ SgCtorInitializerList *SageBuilder::buildCtorInitializerList_nfi() {
   return ctorInitList;
 }
 
-namespace {
-// The parameter names and default arguments that a declaration writes in a
-// function type are not a part of the type itself.
-SgType *typeWithoutPrototype(SgType *type) {
+SgType *SageBuilder::typeWithoutPrototype(SgType *type) {
   ASSERT_not_null(type);
   if (!type->has_source_prototype())
     return type;
@@ -6037,6 +6034,7 @@ SgType *typeWithoutPrototype(SgType *type) {
           : nullptr);
 }
 
+namespace {
 SgType *unqualifiedParameterType(SgType *type) {
   ASSERT_not_null(type);
   if (auto *alias = isSgTypedefType(type)) {

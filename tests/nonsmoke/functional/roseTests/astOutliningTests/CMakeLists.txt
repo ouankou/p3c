@@ -998,11 +998,8 @@ add_test(
 set_tests_properties(rex_outliner_repeated_includes
   PROPERTIES LABELS "rex;OUTLINER;AST")
 
-# An outlined block declaring a function at block scope.  Only the
-# single-file modes: a new file cannot yet tell that declaration from a
-# dependency of the moved code (issue #104).
-# A declaration that is repeated in the outlined function keeps its assembler
-# name and its attributes.
+# An outlined block declaring a function at block scope.  A declaration that is
+# repeated in the outlined function keeps its assembler name and its attributes.
 foreach(_rex_block_scope_mode IN ITEMS c_default c_classic c_inplace cpp_default)
   string(REPLACE "_" ";" _rex_block_scope_parts ${_rex_block_scope_mode})
   list(GET _rex_block_scope_parts 0 _rex_block_scope_ext)
@@ -1310,6 +1307,10 @@ set(_simply_loaded_file_flags
   -rose:outline:copy_orig_file
   -rose:outline:output_path .)
 foreach(_source IN ITEMS
+    rex_outliner_block_scope_function.c
+    rex_outliner_block_scope_function.cpp
+    rex_outliner_extern_declarations.c
+    rex_outliner_extern_declarations.cpp
     rex_outliner_separate_objects.c
     rex_outliner_separate_objects.cpp
     rex_outliner_separate_statics.c
